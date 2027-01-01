@@ -206,6 +206,7 @@ impl FlowControls {
 }
 
 struct Graph {
+    parallel_wave: bool,
     routed: Option<FlowControls>,
     restore: Replay,
     assembly: Vec<Replay>,
@@ -531,6 +532,10 @@ impl Graph {
         } else {
             ("route", "slope")
         };
+        let parallel_wave = route == "wave_route"
+            && lakes == 0
+            && reaches >= 32
+            && std::env::var_os("DW_VK_SERIAL_WAVE").is_none();
         let mut physical_params = f;
         if reaches > 0 {
             // Staging, stream routing and physical rows use the two
@@ -551,6 +556,14 @@ impl Graph {
                 0
             };
         }
+        // Rectangular kinematic waves leave the section slot unused.
+        // Dispatch one group per possible root, striding past the portable
+        // Vulkan X limit. Only validated group starts execute a sweep.
+        let (route_slot, route_threads) = if parallel_wave {
+            (-1, 256 * reaches.min(65535))
+        } else {
+            (physical_params[11], reaches)
+        };
         let refresh = m.schedule.is_some() && f[27] != 0;
         // The point V-cycle keeps saturated faces, but active soil,
         // stream and drain anchors must follow the current Newton state.
@@ -573,7 +586,9 @@ impl Graph {
                     if lakes > 0 {
                         Self::lake_balance(&mut cmd, m.schedule.as_ref().unwrap(), p);
                     } else {
-                        cmd.launch(route, p, p[28]);
+                        let mut routing = p;
+                        routing[11] = route_slot;
+                        cmd.launch(route, routing, route_threads);
                         cmd.launch(slope, p, p[28]);
                     }
                 }
@@ -631,7 +646,9 @@ impl Graph {
                     if lakes > 0 {
                         Self::lake_balance(&mut cmd, m.schedule.as_ref().unwrap(), p);
                     } else {
-                        cmd.launch(route, p, p[28]);
+                        let mut routing = p;
+                        routing[11] = route_slot;
+                        cmd.launch(route, routing, route_threads);
                         cmd.launch(slope, p, p[28]);
                     }
                 }
@@ -764,6 +781,7 @@ impl Graph {
             routed,
             restore,
             assembly,
+            parallel_wave,
             save,
             wave_export,
             physical,
@@ -1564,7 +1582,8 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"period_rebind":{},"shared_frame":true,"period_columns":true,"wave_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"parallel_wave":{},"period_rebind":{},"shared_frame":true,"period_columns":true,"wave_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                graph.parallel_wave,
                 model.period_grid.is_some(),
                 model.schedule.as_ref().is_some_and(|s| s.pack_terminal()),
                 matches!(&model.schedule, Some(s) if s.require_open_faces),

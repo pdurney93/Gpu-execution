@@ -289,6 +289,9 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
             loss=nextLoss;
         }
     }
+#ifdef WAVE_ROUTE
+    if(p.nc!=-1)
+#endif
     if(a.x<0.0LF || a.y<0.0LF || !finite64(a.x+a.y+a.z)) atomicOr(control[0],512u);
     return a;
 }
@@ -328,30 +331,56 @@ dvec2 allocation(int start,int parent,int control,double supply) {
     return remaining*d[start+control];
 }
 
-// Each invocation owns a connected group. Reuse both adjacency maps
+#ifdef WAVE_ROUTE
+shared double outlets[256];
+#endif
+
+// Each invocation or workgroup owns a connected group. Reuse both adjacency maps
 // for the physical routing and for the two linearized directions.
-double routedFlow(int start,int history,int reach,int base,int stride,bool reverse) {
+double routedFlow(int start,int history,int reach,int base,int stride,bool reverse,int tile) {
     int graph=reverse?indices[p.parent-1]:p.parent;
     double flow=0.0LF;
     for(int j=indices[graph+reach];j<indices[graph+reach+1];j+=3) {
         int other=indices[j];
+#ifdef WAVE_ROUTE
+        // Within this tile, use the candidate outlet. Preceding tiles
+        // have already published their verified values to the archive.
+        double outflow=other>=tile?outlets[other-tile]:d[base+stride*other];
+#else
+        double outflow=d[base+stride*other];
+#endif
         if(indices[j+2]>=0) {
             double fraction=packDouble2x32(uvec2(indices[j+1],indices[j+2]));
-            flow+=fraction*d[base+stride*other];
+            flow+=fraction*outflow;
         } else {
             int parent=reverse?reach:other;
-            dvec2 value=allocation(start,parent,indices[j+1],d[history+5*parent+3]);
 #if defined(CHANNEL_ACTION) || defined(CHANNEL_MEMORY)
-            flow+=value.y*d[base+stride*other];
+            flow+=allocation(start,parent,indices[j+1],d[history+5*parent+3]).y*outflow;
 #else
-            flow+=value.x;
+            flow+=allocation(start,parent,indices[j+1],outflow).x;
 #endif
         }
     }
     return flow;
 }
 
+#ifdef WAVE_ROUTE
+#include "physics/chain.glsl"
+#endif
 void main() {
+#ifdef WAVE_ROUTE
+    if(p.nc==-1) {
+        if(p.option==0 && id==0) {
+            s[22]=double(p.offset);
+            s[23]=double(p.col);
+        }
+        int start=p.option==0?p.offset:int(s[22]);
+        int history=p.option==0?p.col:int(s[23]);
+        for(int first=group;first<p.pass;first+=int(gl_NumWorkGroups.x))
+            routeChain(start,history,first);
+        return;
+    }
+#endif
     if(id>=p.pass) return;
 #if defined(MIXED_ROUTE) || defined(MIXED_WAVE_ROUTE)
     int start=int(s[22]), history=int(s[23]);
@@ -439,7 +468,7 @@ void main() {
         int t=indices[int(d[start+10*k])];
         int j=int(s[26])+6*k;
         if(p.parent!=0) {
-            carry=routedFlow(start,int(s[23]),k,int(s[26])+5,6,reverse);
+            carry=routedFlow(start,int(s[23]),k,int(s[26])+5,6,reverse,p.pass);
         }
 #ifdef CHANNEL_MEMORY
         // Before the linear solve, isolate the history part of the
@@ -499,7 +528,7 @@ void main() {
         int j=start+10*k;
         if(k!=id && d[j+1]!=0.0LF) break;
         int state=history+5*k;
-        if(p.parent!=0) upstream=routedFlow(start,history,k,history+3,5,false);
+        if(p.parent!=0) upstream=routedFlow(start,history,k,history+3,5,false,p.pass);
         upstream+=d[j+6];
         dvec3 storage;
         dvec3 a=evaluate(start,history,k,upstream,0.0LF,storage);

@@ -173,9 +173,21 @@ use Analysis::Network or set connections in each Python period. Supply
 fixed (source, destination, fraction) triples in topological order.
 The DWVK000C frame adds an edge count and (u32, u32, f64) triples after
 the reach count. Mark the first reach of each independent component as
-root. The device walks that component in one invocation and owns all
-its discharge writes. The reverse sweep uses the transposed adjacency.
-Simple chains keep their DWVK0007 encoding and direct carry.
+root. Each component owns its discharge writes. The reverse sweep uses
+the transposed adjacency. Simple chains keep their DWVK0007 encoding.
+
+Rectangular kinematic schedules with at least 32 reaches use one workgroup
+per component unless mixed with lake or soil records. The worker reports
+`parallel_wave` in its plan settings. Set `DW_VK_SERIAL_WAVE=1` before
+creating a plan for the ordered reference. Tiles of 256 lanes predict
+inlet corrections by scanning affine maps. Every committed lane solves
+the original hydraulic equations and passes an exact inlet equality
+check against all upstream discharges, in allocation order. At a switch
+the verified prefix advances by at least one reach per correction.
+The accepted previous time level remains read-only. Specify a Picard
+limit via channel_evaporation even for zero potential evaporation when
+exchange requires multiple iterations.
+
 For active-stage evaporation use Analysis::Surface or channel_evaporation.
 The DWVK000D frame has the same edge table (zero edges for a chain).
 After each period's reach block, append pairs of FP64 values in reach order

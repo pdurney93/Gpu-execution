@@ -6,8 +6,8 @@ layout(push_constant) uniform Config {
     int dis, colour, head, h0, src, scale, rhs, delta;
     int w, part, col, row, pass, restart, offset, option;
 } p;
-#ifdef SW_GR_PCG
-// PCG reads directions from other invocations in the same dispatch.
+#if defined(SW_GR_PCG) || defined(WAVE_ROUTE)
+// Both tiled routing and PCG read directions from other invocations in the same dispatch.
 // memoryBarrierBuffer and barrier order coherent storage accesses.
 layout(std430, binding=0) coherent buffer Doubles { double d[]; };
 #else

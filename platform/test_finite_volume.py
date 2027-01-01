@@ -603,6 +603,47 @@ class ClientTest(unittest.TestCase):
                 expected = np.linalg.solve(matrix.T if transpose else matrix, rhs)
                 np.testing.assert_allclose(actual[:, 0], expected, atol=1.e-12, rtol=1.e-10)
 
+    def test_parallel_kinematic_tiles(self):
+        """Check partial tiles, a tile seam, independent channels and a confluence."""
+        import numpy as np
+        from unittest.mock import patch
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        count = 325
+        starts = (0, 256, 321)
+        for split in (False, True):
+            periods = []
+            for dt, inflow in ((0., 2.), (.1, 2.), (10., 2.1)):
+                reaches = [(0, int(i in starts), 7., 1., .00001, 10000.,
+                            inflow if i in starts else 0., 0., 1.e-9, 100)
+                           for i in range(count)]
+                step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[],
+                            transient=dt > 0., channels=reaches,
+                            channel_evaporation=[(0., 100)]*count,
+                            channel_storage=[(1., 1., dt, 1., 2., 2.)]*count)
+                if split:
+                    # Cross a tile boundary with a nonlocal scheduled dependency.
+                    reaches[256] = (0, 0, *reaches[256][2:])
+                    step['connections'] = [
+                        (i-1, i, 1.) for i in range(1, count)
+                        if i not in (250, 251, 252, 321)
+                    ] + [(249, 250, .4), (249, 251, .6), (250, 252, 1.), (251, 252, 1.)]
+                periods.append(step)
+            fields = dict(state=state, initial=[8.], faces=(state*0,)*3,
+                          mobility=([0.], [-1.]), periods=periods)
+            with patch.dict(os.environ, DW_VK_SERIAL_WAVE='1'):
+                with Session(os.environ['FINITE_VOLUME_BIN'], fields, 8) as plan:
+                    self.assertFalse(plan.settings['parallel_wave'])
+                    plan.run()
+                    expected = plan.trajectory()
+            with Session(os.environ['FINITE_VOLUME_BIN'], fields, 8) as plan:
+                self.assertTrue(plan.settings['parallel_wave'])
+                for _ in range(2):
+                    plan.run()
+                    actual = plan.trajectory()
+                    for name in ('heads', 'channels', 'channel_storage'):
+                        np.testing.assert_array_equal(actual[name], expected[name])
+
     def test_kinematic_storage_replay(self):
         import numpy as np
 
