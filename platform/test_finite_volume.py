@@ -760,6 +760,29 @@ class ClientTest(unittest.TestCase):
             for x, y in zip(old, compact):
                 np.testing.assert_array_equal(x, y)
 
+        # The resident schedule carries only forcing and diagnostic rows
+        # per period. Supply the wave seed once at the initial boundary.
+        seed = records[6:, :4].copy().reshape(1, 19, 4)
+        for period in fields["periods"]:
+            table = period["lake_records"][:6].copy()
+            table[2, 2] = 6
+            period["lake_records"] = table
+        step["soil_waves"] = seed
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            for replay in range(3):
+                if replay == 2:
+                    plan.rebind(fields)
+                plan.run()
+                bulk = plan.trajectory()
+                for i, (head, balance, waves) in enumerate(results[2:]):
+                    np.testing.assert_array_equal(head, bulk["heads"][i])
+                    np.testing.assert_array_equal(balance, bulk["channels"][i, 2:6].ravel())
+                np.testing.assert_array_equal(waves, bulk["soil_waves"][0, 1:len(waves)+1])
+            step["soil_waves"] = seed[:, :-1]
+            with self.assertRaisesRegex(RuntimeError, "stride|capacity|layout"):
+                plan.rebind(fields)
+            np.testing.assert_array_equal(plan.trajectory()["heads"], bulk["heads"])
+
     def test_lake_exhaustion_rejects_endpoint(self):
         import numpy as np
 

@@ -475,6 +475,9 @@ impl Graph {
         if p[12] > 0 {
             let mut soil = p;
             soil[15] = schedule.soil_scratch;
+            if schedule.soil_stride > 0 {
+                soil[23] = (schedule.upload + 3 * p[0] as usize + 2 * schedule.fixed) as i32;
+            }
             cmd.launch("uzf_balance", soil, p[12]);
         }
         for level in 0..schedule.lake_levels as i32 {
@@ -1312,7 +1315,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match routed {
                     Some(flow) => {
                         let [head, relative, absolute, local, steady] = flow.closure;
@@ -1339,6 +1342,7 @@ impl Plan {
                 model.schedule.as_ref().map_or(0, |s| s.shared_bytes),
                 model.schedule.as_ref().map_or(0, |s| s.lakes),
                 model.schedule.as_ref().map_or(0, |s| s.soils),
+                model.schedule.as_ref().map_or(0, |s| s.soil_stride),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
                 model.schedule.as_ref().is_some_and(|s| s.wave),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {
@@ -1499,8 +1503,13 @@ impl Plan {
                     data.exchanges,
                     data.steps.len() * data.reaches * streams::output_width(data.wave),
                 )?;
-                for v in exchanges {
-                    output.write_all(&v.to_le_bytes())?;
+                output.write_all(engine::field_bytes(&exchanges))?;
+                if data.soil_stride > 0 {
+                    let width = 4 * data.soils * data.soil_stride;
+                    let start =
+                        (-data.soil_scratch) as usize + ((data.steps.len() - 1) % 2) * width;
+                    let waves = e.read(start, width)?;
+                    output.write_all(engine::field_bytes(&waves))?;
                 }
             }
         }

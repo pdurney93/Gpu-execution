@@ -901,3 +901,26 @@ The new tests measure target divided by initial residual on steady and
 transient solves and after installing the directed diagonal. The
 stream-free tests request 0.0003 steady and 0.01 transient. This is a
 correctness check. Full application timings are on DarcyWarp dev.
+
+### Rolling UZF history on the GTX 1050
+
+DWVK000L keeps the initial seed intact for replay, rotates two committed
+wave planes and shares trial workspace across the schedule. Checkpoints
+bound batches. Device acceptance retains every step's fluxes and cell
+residual diagnostics. Use DWVK000K for independent intermediate wave reads.
+
+The locked hydrology worker passed the legacy/compact uptake test including
+replay and failed rebind. The 399-period DarcyWarp Sagehen run used the
+prepared model, jrel and a four-step checkpoint interval on both runs.
+The original and rolling runs each took 1,475 Newton and 4,102 Krylov steps.
+The maximum head difference was 6.29e-10 m. Final wave counts matched and
+the largest difference in live wave depths was below 8.5e-11 m.
+
+| History | Batches | Bulk up/down GB | Loop s | Numerical s | Prepared s |
+|---|---:|---:|---:|---:|---:|
+| Full | 390 | 41.15 / 20.56 | 110.23 | 352.98 | 404.21 |
+| Rolling | 144 | 5.47 / 5.14 | 108.63 | 206.04 | 294.85 |
+
+Times exclude translation. The rolling run reached 94 °C with eight thermal
+slowdown samples. Bulk volumes are worker protocol payloads. See
+DarcyWarp dev benchmark_results/mf6_surface for the comparison with MF6.

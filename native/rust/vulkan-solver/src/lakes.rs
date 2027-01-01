@@ -11,13 +11,14 @@ pub fn validate(
     transient: bool,
     soils: usize,
     soil_start: usize,
+    soil_stride: usize,
 ) -> Result<(usize, usize, usize)> {
     let slots = data.as_chunks::<10>().0;
     if (count == 0 && soils == 0) || count > soil_start / 2 || !data.iter().all(|v| v.is_finite()) {
         return Err("invalid lake record count or values".into());
     }
     if soils > 0 {
-        crate::uzf::validate(slots, rows, transient, soil_start, soils)?;
+        crate::uzf::validate(slots, rows, transient, soil_start, soils, soil_stride)?;
     }
     let all = slots;
     let slots = &all[..soil_start];
@@ -298,7 +299,13 @@ pub fn bind(s: &mut Schedule, n: usize, indices: &mut Vec<i32>, doubles: &mut us
                 }
             } else {
                 history = Some(controls);
-                if compact {
+                if s.soil_stride > 0 {
+                    // Negative offsets distinguish the rolling layout from
+                    // the original and compact per-period wave tables.
+                    s.soil_scratch = -i32::try_from(*doubles)?;
+                    *doubles += (if et > 0. { 12 } else { 8 }) * length;
+                    i32::try_from(*doubles)?;
+                } else if compact {
                     // The uptake retry buffer belongs to the active trial.
                     // A later period never reads the previous step's copy.
                     s.soil_scratch = i32::try_from(*doubles)?;

@@ -21,6 +21,7 @@ impl Model {
                     && a.soils == b.soils
                     && a.soil_start == b.soil_start
                     && a.soil_scratch == b.soil_scratch
+                    && a.soil_stride == b.soil_stride
                     && a.lake_levels == b.lake_levels
                     && a.lake_channels == b.lake_channels
                     && a.network == b.network

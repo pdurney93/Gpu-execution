@@ -9,6 +9,7 @@ pub fn validate(
     transient: bool,
     base: usize,
     n: usize,
+    stride: usize,
 ) -> Result<()> {
     if n == 0 || base + 1 + 4 * n > table.len() {
         return Err("invalid soil count".into());
@@ -35,7 +36,12 @@ pub fn validate(
     // Older DWVK000K clients included an additional per-step ET
     // backup in every wave row. Its size is unambiguous from the
     // validated offset of the first triangular response.
-    if et > 0. && table[base + 1][2] != next as f64 {
+    if stride > 0 {
+        if cap as usize + 3 != stride {
+            return Err("incompatible resident wave capacity".into());
+        }
+        next -= n * stride;
+    } else if et > 0. && table[base + 1][2] != next as f64 {
         next += n * (cap as usize + 3);
     }
     let mut end = 0;
@@ -112,9 +118,9 @@ mod tests {
     fn accepts_both_uptake_layouts_and_checks_each_response_address() {
         for legacy in [true, false] {
             let mut table = column(legacy);
-            validate(&table, 2, true, 1, 2).unwrap();
+            validate(&table, 2, true, 1, 2, 0).unwrap();
             table[6][2] -= 1.;
-            assert!(validate(&table, 2, true, 1, 2).is_err());
+            assert!(validate(&table, 2, true, 1, 2, 0).is_err());
         }
     }
 
@@ -123,7 +129,7 @@ mod tests {
         for (position, field, value) in [(6, 1, 2.), (8, 1, 9.), (6, 9, 0.), (2, 0, 2.)] {
             let mut table = column(false);
             table[position][field] = value;
-            assert!(validate(&table, 2, true, 1, 2).is_err());
+            assert!(validate(&table, 2, true, 1, 2, 0).is_err());
         }
     }
 }

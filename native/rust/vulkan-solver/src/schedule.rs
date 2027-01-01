@@ -33,6 +33,8 @@ pub struct Schedule {
     pub soils: usize,
     pub soil_start: usize,
     pub soil_scratch: i32,
+    // DWVK000L stores one seed plus two alternating trial planes.
+    pub soil_stride: usize,
     pub lake_levels: usize,
     pub lake_channels: usize,
     pub network: i32,
@@ -223,7 +225,7 @@ impl Schedule {
         let mut providers = 0;
         let mut lake_levels = 1;
         let mut lake_channels = 0;
-        let lake_plan = matches!(version, b'J' | b'K');
+        let lake_plan = matches!(version, b'J' | b'K' | b'L');
         let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
@@ -234,7 +236,7 @@ impl Schedule {
             return Err("invalid reach count".into());
         }
         let lakes = if lake_plan { count(file)? } else { 0 };
-        let (soils, soil_start) = if version == b'K' {
+        let (soils, soil_start) = if matches!(version, b'K' | b'L') {
             let n = count(file)?;
             let pos = count(file)?;
             if n == 0 || pos == 0 || pos + 1 + 4 * n > reaches {
@@ -243,6 +245,15 @@ impl Schedule {
             (n, pos)
         } else {
             (0, reaches)
+        };
+        let soil_stride = if version == b'L' {
+            let stride = count(file)?;
+            if !(5..=1_000_003).contains(&stride) {
+                return Err("invalid resident wave stride".into());
+            }
+            stride
+        } else {
+            0
         };
         let links = if version == b'C' || surface {
             count(file)?
@@ -310,6 +321,7 @@ impl Schedule {
                 || old.reaches != reaches
                 || old.lakes != lakes
                 || old.soils != soils
+                || old.soil_stride != soil_stride
                 || old.soil_start != soil_start
                 || old.directed != directed
                 || old.convertible != convertible
@@ -335,6 +347,17 @@ impl Schedule {
                 || fields[n + fixed..].contains(&0.)
             {
                 return Err("invalid bottom or signed thickness".into());
+            }
+        }
+        if soil_stride > 0 {
+            let size = 4 * soils * soil_stride;
+            if size > i32::MAX as usize || remaining < steps * minimum + (geometry + size) * 8 {
+                return Err("truncated resident waves".into());
+            }
+            let start = forcing.len();
+            crate::model::append_f64(file, &mut forcing, size)?;
+            if forcing[start..].iter().any(|x| !x.is_finite()) {
+                return Err("invalid resident waves".into());
             }
         }
         if directed {
@@ -469,8 +492,15 @@ impl Schedule {
                 }
             }
             if lake_plan {
-                let (levels, channels, sources) =
-                    crate::lakes::validate(&step[len..], n, lakes, transient, soils, soil_start)?;
+                let (levels, channels, sources) = crate::lakes::validate(
+                    &step[len..],
+                    n,
+                    lakes,
+                    transient,
+                    soils,
+                    soil_start,
+                    soil_stride,
+                )?;
                 providers = providers.max(sources);
                 lake_levels = lake_levels.max(levels);
                 lake_channels = lake_channels.max(channels);
@@ -613,6 +643,7 @@ impl Schedule {
             soils,
             soil_start,
             soil_scratch: 0,
+            soil_stride,
             lake_levels,
             lake_channels,
             network,

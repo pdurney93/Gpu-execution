@@ -284,6 +284,8 @@ class Session(_Worker):
                     result["channel_storage"] = rows[:, 5*reaches:].reshape(steps, reaches, 3)
                 else:
                     take("channels", steps, reaches, 5)
+                if settings.get("soil_stride"):
+                    take("soil_waves", settings["soils"], settings["soil_stride"], 4)
         if settings["shared_k"]:
             if not settings["gradient_only"]:
                 take("pairs", steps, 2, n)
@@ -551,6 +553,13 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     lakes = periods[0].get("lake_count", 0)
     soils = periods[0].get("soil_count", 0)
     soil_start = periods[0].get("soil_start", 0)
+    seed = periods[0].get("soil_waves")
+    if any("soil_waves" in step for step in periods[1:]):
+        raise ValueError("Only the initial period may supply resident wave history")
+    if seed is not None:
+        seed = np.asarray(seed, dtype="<f8")
+        if not soils or seed.ndim != 3 or seed.shape[0] != soils or seed.shape[2] != 4:
+            raise ValueError("Expected a soil by wave by four seed array")
     if soils and any(step.get("soil_count") != soils or step.get("soil_start") != soil_start for step in periods):
         raise ValueError("Expected fixed UZF history layout")
     if (lakes or soils) and any(step.get("channels") is not None or step.get("lake_count") != lakes for step in periods):
@@ -583,7 +592,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         if lakes or soils:
             if surface or connections is not None:
                 raise ValueError("Invalid lake payload")
-            kind = b"K" if soils else b"J"
+            kind = b"L" if seed is not None else b"K" if soils else b"J"
         if capacity:
             kind = b"I" if wave else b"H"
         elif allocations:
@@ -654,6 +663,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             write(struct.pack("<I", lakes))
             if soils:
                 write(struct.pack("<II", soils, soil_start))
+                if seed is not None:
+                    write(struct.pack("<I", seed.shape[1]))
         if surface and connections is None:
             write(struct.pack("<I", 0))
         if connections is not None:
@@ -676,6 +687,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         bottom, height = mobility
         plane(bottom, n + fixed)
         plane(height, n + fixed)
+    if seed is not None:
+        plane(seed, seed.size)
     if drain is not None:
         plane(drain, 3)
     zero = np.zeros(n)

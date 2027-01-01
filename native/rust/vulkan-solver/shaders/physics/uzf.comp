@@ -129,11 +129,11 @@ double speed(Soil u,dvec4 a,dvec4 b) {
     return max(result,1.e-30LF);
 }
 dvec4 wave(Soil u,int j) {
-    int a=u.base+5*j;
+    int a=u.base+(p.wc<0 ? 4 : 5)*j;
     return dvec4(d[a],d[a+1],d[a+2],d[a+3]);
 }
 void put(Soil u,int j,dvec4 value) {
-    int a=u.base+5*j;
+    int a=u.base+(p.wc<0 ? 4 : 5)*j;
     d[a]=value.x; d[a+1]=value.y; d[a+2]=value.z; d[a+3]=value.w;
 }
 double inventory(Soil u,int n,double depth) {
@@ -216,7 +216,7 @@ double advance(Soil u,inout int n,double depth,double old,double rate,int config
         double end=hit==0 ? u.dt : elapsed+shortest;
         total+=wave(u,1).z*(end-elapsed);
         elapsed=end;
-        for(int j=2;j<=n;++j) d[u.base+5*j]+=wave(u,j).w*shortest;
+        for(int j=2;j<=n;++j) d[u.base+(p.wc<0 ? 4 : 5)*j]+=wave(u,j).w*shortest;
         if(hit==0) break;
         b=wave(u,hit);
         b.w=hit>2 ? speed(u,wave(u,hit-2),b) : 0.0LF;
@@ -324,13 +324,24 @@ dvec3 solveCell(int start,int history,int i,int end,dvec2 forcing,double land,do
     int stride=(cap+3)*(p.wc==0 && d[a+9]>0.0LF ? 2 : 1);
     int slot=p.nc+1+4*p.xc+i*stride;
     int backup=p.wc==0 ? history+5*(slot+cap+3) : p.wc+4*i*(cap+3);
-    Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],history+5*slot,cap,trail,backup);
+    int activeBase=history+5*slot, seed=0;
+    if(p.wc<0) {
+        // Rejected trials always read the previous committed plane. Replay
+        // of the first period starts from the immutable uploaded seed.
+        int parity=((history-p.bc)/(5*p.pass))&1;
+        int width=4*p.xc*(cap+3);
+        int local=4*i*(cap+3);
+        activeBase=-p.wc+parity*width+local;
+        seed=(initial ? p.delta : -p.wc+(1-parity)*width)+local;
+        backup=-p.wc+2*width+local;
+    }
+    Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],activeBase,cap,trail,backup);
     double oldTable=initial ? d[a+22] : d[prior+16];
     double oldWater=initial ? d[a+23] : d[prior+5];
     int n=initial ? int(d[a+21]) : int(d[prior+17]);
     if(n<1 || n>cap) {atomicOr(control[0],512u);return dvec3(0.0LF);}
     for(int j=1;j<=n+1;++j) {
-        int b=initial ? start+10*(slot+j) : u.base-5*p.pass+5*j;
+        int b=p.wc<0 ? seed+4*j : (initial ? start+10*(slot+j) : u.base-5*p.pass+5*j);
         put(u,j,dvec4(d[b],d[b+1],d[b+2],d[b+3]));
     }
     if(row<0) {
