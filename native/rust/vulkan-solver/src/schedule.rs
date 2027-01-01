@@ -267,9 +267,9 @@ impl Schedule {
         principal: &[f64],
         fixed: usize,
         version: u8,
-        binding: (Option<&Self>, Option<usize>),
+        binding: (Option<&Self>, Option<usize>, Vec<f64>),
     ) -> Result<Self> {
-        let (layout, device_seed) = binding;
+        let (layout, device_seed, scratch) = binding;
         let (p, indices) = grid;
         let directed = version == b'6';
         let tabular = matches!(version, b'H' | b'I');
@@ -411,14 +411,24 @@ impl Schedule {
             Some(old) => old.forcing.len(),
             None => principal.len(),
         };
-        let mut forcing = Vec::with_capacity(capacity);
-        forcing.extend_from_slice(principal);
+        let mut forcing = scratch;
+        if forcing.capacity() < capacity {
+            forcing.reserve_exact(capacity - forcing.len());
+        }
+        // A compact rebind can reuse the initialized backing store from
+        // two periods ago. Every live byte is written before validation.
+        // Keep the active plan independent until the replacement passes.
+        let prefix = n + if convertible { geometry } else { 0 };
+        if forcing.len() < prefix {
+            forcing.resize(prefix, 0.);
+        }
+        forcing[..n].copy_from_slice(principal);
         if convertible {
             if remaining < steps * minimum + geometry * 8 {
                 return Err("truncated convertible geometry".into());
             }
-            crate::model::append_f64(file, &mut forcing, geometry)?;
-            let fields = &forcing[n..];
+            crate::model::read_field(file, &mut forcing[n..prefix])?;
+            let fields = &forcing[n..prefix];
             if fields.iter().any(|v| !v.is_finite() || v.abs() >= 1e20)
                 || fields[n + fixed..].contains(&0.)
             {
@@ -457,10 +467,10 @@ impl Schedule {
         let mut padding = 0;
         let mut records: Vec<Step> = Vec::new();
         let mut fields = Fields::default();
-        let mut unshared = forcing.len();
+        let mut unshared = if compact { prefix } else { forcing.len() };
         // The initialized tail is scratch. Retain it between periods
         // so reading repeated planes never has to clear it first.
-        let mut packed = forcing.len();
+        let mut packed = unshared;
         for _ in 0..steps {
             let kind = if periods { count(file)? } else { 0 };
             if kind > 2 || (kind == 2 && !records.is_empty()) {
@@ -480,8 +490,11 @@ impl Schedule {
                 }
                 // Only the first period may carry a separate datum.
                 let offset = packed;
-                crate::model::append_f64(file, &mut forcing, n)?;
-                if forcing[offset..]
+                if forcing.len() < offset + n {
+                    forcing.resize(offset + n, 0.);
+                }
+                crate::model::read_field(file, &mut forcing[offset..offset + n])?;
+                if forcing[offset..offset + n]
                     .iter()
                     .any(|v| !v.is_finite() || v.abs() >= 1e20)
                 {
@@ -534,9 +547,14 @@ impl Schedule {
                 }
             }
             let yield_rates = &step[exchange_end..len - fixed];
+            // lakes::validate checks the whole lake/soil table for
+            // finiteness. Avoid sweeping those same records twice.
+            let finite_end = if lake_plan { len } else { step.len() };
             if yield_rates.iter().enumerate().any(|(i, &rate)| {
                 rate < 0. || (rate != 0. && (!transient || forcing[2 * n + fixed + i] < 0.))
-            }) || step[exchange_end..].iter().any(|v| !v.is_finite())
+            }) || step[exchange_end..finite_end]
+                .iter()
+                .any(|v| !v.is_finite())
                 || step[2 * n..3 * n]
                     .iter()
                     .any(|&v| !v.is_finite() || v < 0. || (periods && !transient && v != 0.))

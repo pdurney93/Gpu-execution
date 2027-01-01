@@ -247,7 +247,11 @@ impl Plan {
             &m.input[scale..scale + n],
             old.fixed,
             grid.version,
-            (Some(old), export.unzip().1),
+            (
+                Some(old),
+                export.unzip().1,
+                std::mem::take(&mut self.period_scratch),
+            ),
         )?;
         schedule.check_grounding(n, &grid.unrestrained)?;
         if lakes {
@@ -289,7 +293,13 @@ impl Plan {
         }
         m.input[n + 1..n + 1 + fixed].copy_from_slice(&initial[n..]);
         let destination = schedule.upload + schedule.forcing.len();
-        m.schedule = Some(schedule);
+        let previous = m.schedule.replace(schedule).unwrap();
+        if compact {
+            // Never retain initial live wave data in the spare table.
+            // Subsequent device rebinds only replace the forcing.
+            self.period_scratch = previous.forcing;
+            self.period_scratch.truncate(previous.compact_seed.unwrap());
+        }
         // SAFETY: all prior submissions have completed. The checked layout
         // uses exactly the same offsets and capacities as the recorded plan.
         unsafe {

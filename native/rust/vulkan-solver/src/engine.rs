@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One descriptor set and one primary command per reusable decision interval.
+mod cache;
 pub(super) const COPY_REGIONS: usize = 4096;
 use crate::{
     context::{Context, Timing},
@@ -427,6 +428,7 @@ impl Engine {
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
         let tables = matches!(&model.schedule,Some(s) if s.sections!=0);
+        let mut selected = Vec::new();
         for &(name, reduction, width, variant, blob) in SHADERS {
             if name.starts_with("ht_")
                 || name.starts_with("tvd_")
@@ -511,13 +513,24 @@ impl Engine {
             {
                 continue;
             }
-            let pipeline = make_pipeline(
-                &mut c,
-                layout,
+            selected.push((
+                name,
                 blob,
                 (name == "project" && mode == "lanes").then_some(block),
-            )?;
+            ));
+        }
+        let path = cache::path(&c, &selected);
+        if let Some(file) = path.as_deref() {
+            c.cache_read = cache::restore(&mut c, file).unwrap_or(0);
+        }
+        for (name, blob, constant) in selected {
+            let pipeline = make_pipeline(&mut c, layout, blob, constant)?;
             pipelines.insert(name, pipeline);
+        }
+        if c.cache_read == 0 {
+            if let Some(file) = path.as_deref() {
+                c.cache_written = cache::save(&c, file).unwrap_or(0);
+            }
         }
         let pipeline_s = start.elapsed().as_secs_f64();
         let e = Self {

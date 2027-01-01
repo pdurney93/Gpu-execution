@@ -700,7 +700,7 @@ impl Model {
                 &input[scale..scale + n],
                 fixed.len() - 1,
                 header[7],
-                (layout, None),
+                (layout, None, Vec::new()),
             )?)
         } else {
             None

@@ -36,6 +36,9 @@ pub struct Context {
     pub limit: u32,
     pub group_size: u32,
     pub cache: vk::PipelineCache,
+    pub cache_id: [u8; 24],
+    pub cache_read: usize,
+    pub cache_written: usize,
     pub pipelines: Vec<vk::Pipeline>,
     pub layouts: Vec<vk::PipelineLayout>,
     pub set_layouts: Vec<vk::DescriptorSetLayout>,
@@ -241,6 +244,15 @@ impl Context {
                 .max_compute_work_group_invocations
                 .min(l.max_compute_work_group_size[0]),
             cache: vk::PipelineCache::null(),
+            cache_read: 0,
+            cache_written: 0,
+            cache_id: {
+                let mut id = [0; 24];
+                id[..4].copy_from_slice(&p.vendor_id.to_le_bytes());
+                id[4..8].copy_from_slice(&p.device_id.to_le_bytes());
+                id[8..].copy_from_slice(&p.pipeline_cache_uuid);
+                id
+            },
             pipelines: Vec::new(),
             layouts: Vec::new(),
             set_layouts: Vec::new(),

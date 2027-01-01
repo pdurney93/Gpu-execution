@@ -1490,6 +1490,7 @@ pub struct Plan {
     channels_bound: bool,
     checkpoints: engine::Checkpoints,
     transfer_failed: bool,
+    period_scratch: Vec<f64>,
     settings: Vec<u8>,
 }
 
@@ -1584,7 +1585,9 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"parallel_wave":{},"period_rebind":{},"shared_frame":true,"period_columns":true,"wave_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"pipeline_cache_read_bytes":{},"pipeline_cache_write_bytes":{},"parallel_wave":{},"period_rebind":{},"shared_frame":true,"period_columns":true,"wave_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                e.c.cache_read,
+                e.c.cache_written,
                 graph.parallel_wave,
                 model.period_grid.is_some(),
                 model.schedule.as_ref().is_some_and(|s| s.pack_terminal()),
@@ -1669,6 +1672,7 @@ impl Plan {
                 channels_bound: false,
                 checkpoints: engine::Checkpoints::default(),
                 transfer_failed: false,
+                period_scratch: Vec::new(),
                 settings: log,
             })
         }

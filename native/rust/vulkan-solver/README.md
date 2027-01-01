@@ -492,3 +492,23 @@ The other three rules use remaining supply. Ordinary edges distribute
 the remainder. The recorded forward and linearized sweeps use the same
 device allocation function. This covers directed acyclic stream edges.
 Lake, unsaturated zone and drain endpoints require separate integration.
+
+## Repeated groundwater plans
+
+On Linux the worker caches the Vulkan driver's pipeline binaries under
+`$XDG_CACHE_HOME/gpu-execution` or `~/.cache/gpu-execution`. Override
+`DW_VK_PIPELINE_CACHE` with a trusted local directory or set it to `0` to
+disable persistence. The key includes the vendor, adapter, driver version,
+cache UUID, host word size, selected shader bytes and specialization values.
+The worker checks the Vulkan header, bounded length and checksum before
+reuse. Keep the directory private. The checksum detects accidental damage.
+Files are atomically replaced and disposable. Model inputs never enter them.
+The setup receipt includes `pipeline_cache_read_bytes` and
+`pipeline_cache_write_bytes`. Lookup and publication count toward setup.
+
+Compact soil schedules reuse an initialized host buffer on alternate
+period replacements. The current schedule remains available until the
+candidate passes every geometry, connectivity and forcing check. Constant
+FP64 column blocks expand by copying complete row patterns. A changed
+mobility datum still uploads the changed geometry. Only the exact latest
+accepted wave export qualifies for a device-local seed copy.

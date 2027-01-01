@@ -107,6 +107,21 @@ impl Read for Columns<'_> {
                 remaining,
             } => {
                 let width = template.len();
+                // Most large scalar planes are constant. Fill whole
+                // records in logarithmically many bulk copies, preserving
+                // the exact bit pattern, even for negative zero.
+                if columns.is_empty() && dst.len() >= width && *remaining > 0 {
+                    let rows = (*remaining).min(dst.len() / width);
+                    dst[..width].copy_from_slice(template);
+                    written = width;
+                    let total = width * rows;
+                    while written < total {
+                        let block = written.min(total - written);
+                        dst.copy_within(..block, written);
+                        written += block;
+                    }
+                    *remaining -= rows;
+                }
                 while *remaining > 0 && written < dst.len() {
                     let space = dst.len() - written;
                     let row = if space >= width {
