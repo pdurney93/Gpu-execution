@@ -597,6 +597,63 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "allocation"):
                 plan.rebind(fields)
 
+    def test_lake_shared_stage_and_rebind(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        # Two isolated aquifers coupled only through a lake. The exact
+        # balances are 2*(ambient-h)=h-stage and dV=2*dStage.
+        records = np.array([
+            [2, 4, 1, 1, 0, 0, 0, 0, 0, 0],
+            [1, 1, 1, 1.e-10, 30, 1, 4, 6, 0, 0],
+            [0, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+            [1, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+            [0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+            [20, 40, 2, 0, 0, 0, 0, 0, 0, 0],
+        ], dtype=float)
+        step = dict(source=[0., 0.], transfer=[2., 2.], ambient=[4., 8.], prescribed=[],
+                    transient=True, lake_count=1, lake_records=records)
+        later = records.copy()
+        later[1, 1] = 3.
+        fields = dict(state=state, initial=[2., 7.], faces=(state*0,)*3, mobility=([0., 0.], [-1., -1.]),
+                      periods=[step, dict(step, lake_records=later)])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            for ambient in (4., 10.):
+                step["ambient"][0] = ambient
+                if ambient != 4.:
+                    plan.rebind(fields)
+                plan.run()
+                previous = 1.
+                for i, dt in enumerate((1., 3.)):
+                    stage = (previous + dt*(ambient+8.)/3.)/(1.+dt*2./3.)
+                    head = (np.array(step["ambient"])*2.+stage)/3.
+                    np.testing.assert_allclose(plan.field(i), head, rtol=1.e-10)
+                    values = np.asarray(plan.lake_state(i)).reshape(-1, 5)
+                    np.testing.assert_allclose(values[0, :3], [stage, 2*stage, 2*(previous-stage)/dt])
+                    np.testing.assert_allclose(values[2:4, 2], head-stage, atol=1.e-10)
+                    self.assertLess(abs(values[1, 2]), 1.e-10)
+                    np.testing.assert_array_equal(values[4:], 0.)
+                    previous = stage
+            later[2, 0] = 1.
+            with self.assertRaisesRegex(RuntimeError, "contact mapping"):
+                plan.rebind(fields)
+
+    def test_lake_exhaustion_rejects_endpoint(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        # An isolated reservoir with positive inflow and no sinks
+        # cannot reach steady state, regardless of groundwater closure.
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], lake_count=1,
+                    lake_records=[[2, 3, 1, 1, 0, 0, 0, 5, 0, 0],
+                                  [1, 1, 0, 1.e-10, 2, 1, 3, 3, 0, 0],
+                                  [0, 0, 0, 1, 0, 1, 0, 0, 0, 0]])
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3,
+                      mobility=([0.], [-1.]), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            with self.assertRaises(RuntimeError):
+                plan.run()
+
     def test_routed_mover_rights(self):
         import numpy as np
 

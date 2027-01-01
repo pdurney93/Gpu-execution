@@ -166,6 +166,7 @@ impl Model {
         let timeline = wet_series || matches!(&header[..8], b"DWVK0008" | b"DWVK0009");
         let derivatives = timeline || &header[..8] == b"DWVK0004";
         let directed = &header[..8] == b"DWVK0006";
+        let storage_lakes = &header[..8] == b"DWVK000J";
         let routed = matches!(
             &header[..8],
             b"DWVK0007"
@@ -177,7 +178,8 @@ impl Model {
                 | b"DWVK000H"
                 | b"DWVK000I"
         );
-        let convertible = wet_series || routed || directed || &header[..8] == b"DWVK0005";
+        let convertible =
+            storage_lakes || wet_series || routed || directed || &header[..8] == b"DWVK0005";
         if convertible && !cfg!(feature = "hydrology") {
             return Err(
                 "nonlinear mobility, directed planes and routing require the hydrology feature"
@@ -654,6 +656,12 @@ impl Model {
                     }
                 }
             }
+        }
+        if storage_lakes {
+            if linearized {
+                return Err("lake history differentiation is unsupported".into());
+            }
+            crate::lakes::bind(schedule.as_ref().unwrap(), n, &mut indices)?;
         }
         if routed {
             crate::streams::bind(schedule.as_mut().unwrap(), &levels[0], &mut indices, &input)?;

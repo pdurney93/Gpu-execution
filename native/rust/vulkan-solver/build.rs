@@ -14,6 +14,7 @@ fn main() {
         ("vector", "tvd_sweep tvd_action tvd_residual tvd_defect fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
+        ("lake", "lake_balance lake_action"),
         ("stream", "route slope wave_route wave_slope section_route section_slope section_wave_route section_wave_slope channel_memory channel_source channel_bind channel_action"),
         ("transport", "tr_scale tr_assemble tr_flux tr_limit tr_update tr_report tr_sample tvd_trial tvd_limit ht_bulk ht_faces ht_assemble ht_budget ht_report"),
         ("leaf", "lf_init lf_auto_clear lf_auto_pick lf_auto_cap lf_auto_report lf_begin lf_seed lf_ring lf_pack lf_edges lf_queue lf_sc_enter lf_sc_cap lf_sc_begin lf_sc_wave lf_sc_clear lf_sc_reserve lf_sc_limit lf_sc_save lf_sc_restore lf_sc_clock lf_sc_integral lf_source lf_predict lf_face lf_decide lf_gr_system lf_gr_links lf_gr_refresh lf_gr_init lf_gr_smooth lf_gr_restrict lf_gr_prolong lf_gr_post lf_gr_dot lf_gr_beta lf_gr_direction lf_gr_action lf_gr_alpha lf_gr_update lf_gr_next lf_gr_residual lf_gr_check lf_gr_correct lf_donor lf_accept lf_update lf_commit lf_ad_rewind lf_ad_clock lf_ad_check lf_ad_raw lf_ad_clear lf_ad_seed lf_ad_start lf_ad_predict lf_ad_face lf_ad_limit lf_ad_accept lf_ad_update lf_ad_pull_update lf_ad_pull_limit lf_ad_pull_face lf_ad_pull_predict lf_ad_pull_first lf_ad_gr_seed lf_ad_gr_row lf_ad_gr_finish"),
@@ -21,7 +22,7 @@ fn main() {
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
     ] {
-        if !hydrology && matches!(group,"plane"|"stream"|"sweeps") {continue;}
+        if !hydrology && matches!(group,"plane"|"stream"|"lake"|"sweeps") {continue;}
         for name in kernels.split_whitespace() {
             if !hydrology && matches!(name,"scaled_rhs"|"scaled_norm") {continue;}
             for mode in if group == "vector" {
@@ -34,7 +35,7 @@ fn main() {
                 // heads in the dead Z allocation.
                 let widths: &[u32] = match name {
                     "initialize" | "relax" | "coarse" | "residual" | "restrict_grid"
-                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" | "channel_action" => &[32, 64],
+                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" | "channel_action" | "lake_action" => &[32, 64],
                     _ => &[0],
                 };
                 for &width in widths {
@@ -70,7 +71,7 @@ fn main() {
 
 fn compile(out: &std::path::Path, group: &str, name: &str, mode: &str, width: u32, variant: u8) {
     let id = format!("{name}{mode}{width}{variant}");
-    let folder = if matches!(group, "plane" | "stream") {
+    let folder = if matches!(group, "plane" | "stream" | "lake") {
         "shaders/physics"
     } else {
         "shaders"

@@ -16,6 +16,7 @@ impl Model {
                     && a.convertible == b.convertible
                     && a.directed == b.directed
                     && a.reaches == b.reaches
+                    && a.lakes == b.lakes
                     && a.network == b.network
                     && a.surface == b.surface
                     && a.wave == b.wave

@@ -13,6 +13,7 @@ pub use engine::TransferStats;
 mod hydrology;
 #[cfg(feature = "hydrology")]
 pub use hydrology::{ChannelStorage, DrainControls, Reach};
+mod lakes;
 mod leaf;
 mod leaf_pressure;
 mod leaf_subcycle;
@@ -231,7 +232,13 @@ impl KrylovGraph {
         mut p: Params,
         verify: bool,
     ) -> Params {
-        if m.sensitivity.is_some() {
+        if let Some(s) = m.schedule.as_ref().filter(|s| s.lakes > 0) {
+            p[27] = (m.indices.len() - m.rows) as i32;
+            p[28] = s.reaches as i32;
+            p[9] = -(s.lakes as i32);
+            p[31] = i32::from(verify);
+            cmd.launch("lake_action", p, p[28]);
+        } else if m.sensitivity.is_some() {
             if let Some(s) = &m.schedule {
                 if s.reaches != 0 {
                     p[27] = (m.indices.len() - m.rows) as i32;
@@ -410,6 +417,7 @@ impl Graph {
         let reaches = m.schedule.as_ref().map_or(0, |s| s.reaches) as i32;
         let wave = m.schedule.as_ref().is_some_and(|s| s.wave);
         let tables = matches!(&m.schedule,Some(s) if s.sections!=0);
+        let lakes = m.schedule.as_ref().map_or(0, |s| s.lakes) as i32;
         let (route, slope) = if tables && wave {
             ("section_wave_route", "section_wave_slope")
         } else if tables {
@@ -455,8 +463,14 @@ impl Graph {
                     p[26] = (schedule.exchanges
                         + step * streams::output_width(wave) * schedule.reaches)
                         as i32;
-                    cmd.launch(route, p, p[28]);
-                    cmd.launch(slope, p, p[28]);
+                    if lakes > 0 {
+                        p[9] = lakes;
+                        p[13] = m.schedule.as_ref().unwrap().exchanges as i32;
+                        cmd.launch("lake_balance", p, p[28]);
+                    } else {
+                        cmd.launch(route, p, p[28]);
+                        cmd.launch(slope, p, p[28]);
+                    }
                 }
                 record.bind(&mut p, 0);
                 cmd.launch("stage", p, p[0] + schedule.fixed as i32);
@@ -493,8 +507,14 @@ impl Graph {
                     }
                 }
                 if reaches > 0 {
-                    cmd.launch(route, p, p[28]);
-                    cmd.launch(slope, p, p[28]);
+                    if lakes > 0 {
+                        p[9] = lakes;
+                        p[13] = m.schedule.as_ref().unwrap().exchanges as i32;
+                        cmd.launch("lake_balance", p, p[28]);
+                    } else {
+                        cmd.launch(route, p, p[28]);
+                        cmd.launch(slope, p, p[28]);
+                    }
                 }
             }
             p[26] = i32::from(refresh);
@@ -1100,7 +1120,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match stage {
                     Some(x) => x.to_string(),
                     None => "null".to_string(),
@@ -1115,6 +1135,7 @@ impl Plan {
                 model.sensitivity.as_ref().is_some_and(|s| s.gradient_only),
                 model.sensitivity.as_ref().is_some_and(|s| s.shared_k),
                 model.schedule.as_ref().map_or(0, |s| s.shared_bytes),
+                model.schedule.as_ref().map_or(0, |s| s.lakes),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
                 model.schedule.as_ref().is_some_and(|s| s.wave),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {

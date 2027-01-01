@@ -408,6 +408,7 @@ impl Engine {
         let mut pipelines = HashMap::new();
         let convertible = model.schedule.as_ref().is_some_and(|s| s.convertible);
         let directed = model.directed();
+        let lakes = model.schedule.as_ref().is_some_and(|s| s.lakes > 0);
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
         let tables = matches!(&model.schedule,Some(s) if s.sections!=0);
@@ -433,8 +434,9 @@ impl Engine {
                 "channel_action" | "channel_bind" if !streams || model.sensitivity.is_none() => {
                     continue
                 }
-                "jacobian" | "verify" if streams && model.sensitivity.is_some() => 3,
-                "route" | "slope" if !streams || wave || tables => continue,
+                "lake_balance" | "lake_action" if !lakes => continue,
+                "jacobian" | "verify" if streams && (lakes || model.sensitivity.is_some()) => 3,
+                "route" | "slope" if lakes || !streams || wave || tables => continue,
                 "section_route" | "section_slope" if !tables || wave => continue,
                 "section_wave_route" | "section_wave_slope" if !tables || !wave => continue,
                 "wave_route" | "wave_slope" if !wave || tables => continue,

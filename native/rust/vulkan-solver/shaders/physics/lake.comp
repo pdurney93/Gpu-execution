@@ -1,0 +1,167 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// MF6 LAK contact law and implicit stage balance, following DarcyWarp
+// physics/lak6_device.py. Each invocation owns one reservoir.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+#ifdef LAKE_ACTION
+void main() {
+    if(id>=-p.parent) return;
+    int start=int(s[22]), history=int(s[23]);
+    int first=int(d[start+20*id]), last=int(d[start+20*id+1]);
+    double projected=0.0LF;
+    for(int k=first;k<last;++k) {
+        int row=int(d[start+10*k]);
+        if(row<0) continue;
+        int cell=indices[row];
+        double x=p.option==0 ? double(z[p.x+cell]) : d[p.delta+cell];
+        projected+=d[history+5*k]*x;
+    }
+    for(int k=first;k<last;++k) {
+        int q=history+5*k;
+        d[q+3]=d[q+1]*projected;
+    }
+}
+#else
+double saturation(double h,double bot,double top) {
+    if(h<bot) return 0.0LF;
+    if(h>=top) return 1.0LF;
+    const double eps=1.e-6LF;
+    double x=(h-bot)/(top-bot);
+    if(x<eps) return 0.5LF*x*x/(eps*(1.0LF-eps));
+    if(x>1.0LF-eps) return 1.0LF-0.5LF*(1.0LF-x)*(1.0LF-x)/(eps*(1.0LF-eps));
+    return (x-0.5LF*eps)/(1.0LF-eps);
+}
+
+double exchange(int b,double h,double stage,int mode) {
+    double top=d[b+1],bot=d[b+2],c=d[b+4];
+    double wet=min(top,h);
+    if(mode==1) wet=max(wet,min(top,stage));
+    if(mode==0) wet=0.5LF*(wet+min(top,stage));
+    if(d[b+5]==0.0LF) c*=saturation(wet,bot,top);
+    return c*(max(h,bot)-max(stage,bot));
+}
+
+dvec2 inventory(int start,int a,double stage) {
+    int lo=int(d[a+16]),hi=int(d[a+17])-1;
+    if(hi>=lo) {
+        int b=start+10*lo, e=start+10*hi;
+        if(stage<=d[b]) return dvec2(d[b+2],d[b+1]);
+        if(stage>=d[e]) return dvec2(d[e+2],d[e+1]+(stage-d[e])*d[e+2]);
+        while(hi-lo>1) {
+            int mid=(lo+hi)/2;
+            if(stage<d[start+10*mid]) hi=mid;
+            else lo=mid;
+        }
+        b=start+10*lo;
+        double f=(stage-d[b])/(d[b+10]-d[b]);
+        return mix(dvec2(d[b+2],d[b+1]),dvec2(d[b+12],d[b+11]),f);
+    }
+    dvec2 value=dvec2(0);
+    for(int k=int(d[a]); k<int(d[a+1]);++k) {
+        int b=start+10*k;
+        double area=d[b+3]*saturation(stage,d[b+2],d[b+1]);
+        value+=dvec2(area,area*max(0.0LF,stage-d[b+2]));
+    }
+    return value;
+}
+
+const double probe=1.e-6LF;
+dvec2 balance(int start,int history,int a,double stage,double old,bool publish,double inverse) {
+    dvec2 av=inventory(start,a,stage);
+    int first=int(d[a]),last=int(d[a+1]),mode=int(d[a+15]);
+    double rain=av.x*d[a+5];
+    double supply=rain+d[a+6]+d[a+7];
+    double available=supply+old/d[a+11];
+    double leak=0.0LF;
+    for(int k=first;k<last;++k) {
+        int b=start+10*k,row=int(d[b]);
+        double q=0.0LF;
+        if(row>=0) q=exchange(b,d[p.head+indices[row]],stage,mode);
+        d[history+5*k+2]=q;
+        available+=max(q,0.0LF);
+    }
+    for(int k=first;k<last;++k) {
+        int pos=history+5*k,b=start+10*k,row=int(d[b]);
+        double q=max(d[pos+2],-available);
+        available+=min(q,0.0LF);
+        leak+=q;
+        if(publish) {
+            double slope=0.0LF, response=0.0LF;
+            if(row>=0) {
+                double h=d[p.head+indices[row]];
+                double raw=exchange(b,h,stage,mode);
+                slope=(exchange(b,h+probe,stage,mode)-raw)/probe;
+                response=inverse*(exchange(b,h,stage+probe,mode)-raw)/probe;
+            }
+            d[pos]=slope;
+            d[pos+1]=response;
+            d[pos+2]=q;
+            d[pos+3]=0.0LF;
+            d[pos+4]=slope;
+        }
+    }
+    double withdrawal=-min(d[a+8],available);
+    double evaporation=-min(d[a+9]*av.x,available+withdrawal);
+    double storage=d[a+12]>0.0LF && d[a+2]>0.0LF ? (old-av.y)/d[a+11] : 0.0LF;
+    double residual=supply+evaporation+withdrawal+leak+storage;
+    if(d[a+2]<0.0LF) residual=0.0LF;
+    if(publish) {
+        int outbase=history+10*id;
+        d[outbase]=stage; d[outbase+1]=av.y; d[outbase+2]=storage;
+        d[outbase+3]=rain; d[outbase+4]=evaporation; d[outbase+5]=withdrawal;
+        d[outbase+6]=d[a+2]<0.0LF ? -(supply+evaporation+withdrawal+leak) : 0.0LF;
+        d[outbase+7]=residual; d[outbase+8]=av.x; d[outbase+9]=0.0LF;
+    }
+    return dvec2(residual,av.x);
+}
+
+void main() {
+    if(id>=p.parent) return;
+    int start,history;
+    if(p.option==0) {
+        start=p.offset; history=p.col;
+        if(id==0) {s[22]=double(start);s[23]=double(history);}
+    } else {
+        start=int(s[22]); history=int(s[23]);
+    }
+    int a=start+20*id;
+    // Table knots have no budget, but are part of the returned slots.
+    if(p.option==0) {
+        for(int k=int(d[a+16]);k<int(d[a+17]);++k)
+            for(int j=0;j<5;++j) d[history+5*k+j]=0.0LF;
+    }
+    double initial=history==p.bc ? d[a+3] : d[history-5*p.pass+10*id];
+    double low=d[a+4],high=1.e30LF;
+    double stage=max(initial,low);
+    double old=inventory(start,a,initial).y;
+    if(d[a+2]==0.0LF) {
+        for(int j=0;j<10;++j) d[history+10*id+j]=0.0LF;
+        d[history+10*id]=stage;
+        d[history+10*id+1]=inventory(start,a,stage).y;
+        for(int k=int(d[a]);k<int(d[a+1]);++k)
+            for(int j=0;j<5;++j) d[history+5*k+j]=0.0LF;
+        return;
+    }
+    if(d[a+2]<0.0LF) stage=d[a+10];
+    else for(int j=0;j<int(d[a+14]);++j) {
+        dvec2 value=balance(start,history,a,stage,old,false,0.0LF);
+        if(abs(value.x)<=value.y*min(1.e-13LF,d[a+13])/d[a+11]) break;
+        if(value.x>0.0LF) low=stage; else high=stage;
+        double shifted=balance(start,history,a,stage+probe,old,false,0.0LF).x;
+        double slope=(shifted-value.x)/probe;
+        double next=slope<0.0LF ? stage-value.x/slope : stage+1.0LF;
+        if(next<low || next>=high) next=0.5LF*(low+high);
+        if(next==stage) break;
+        stage=next;
+    }
+    double delta=balance(start,history,a,stage+probe,old,false,0.0LF).x;
+    delta-=balance(start,history,a,stage,old,false,0.0LF).x;
+    double inverse=d[a+2]>0.0LF && delta!=0.0LF ? -probe/delta : 0.0LF;
+    dvec2 result=balance(start,history,a,stage,old,true,inverse);
+    if(!finite64(stage+result.x+result.y+inverse) || abs(result.x)>result.y*d[a+13]/d[a+11])
+        atomicOr(control[0],512u);
+}
+#endif

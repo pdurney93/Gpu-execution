@@ -745,3 +745,20 @@ After a diversion reduces 12 to 10, two factors of 0.25 each transfer
 2.5. The second step limits the second factor to 7.5. The receiver
 sum is 12 on each step and the worker rejects a factor of 1.2 on rebind.
 This check covers stream allocation in the native solver only.
+
+## Native reservoir balance
+
+The locked release worker with hydrology ran ex-gwf-lak-p01 on a
+GTX 1050. At all 100 steps the largest head and lake stage errors
+against the unchanged MF6 6.8.2 example were both below 1.31e-8.
+The first device acceptance run of this build took 2.369 s numerical
+and 4.630 s prepared. A second run with independent acceptance took
+2.401 s and 5.367 s respectively. Both used 245 nonlinear and 2,252
+Krylov iterations. The Python client reports the full comparisons
+in DarcyWarp dev under benchmark_results/mf6_surface/vulkan-lak-p01.json.
+
+Run platform/test_finite_volume.py with FINITE_VOLUME_BIN pointing at
+the release worker and select `-k 'lake or routed or prescribed_stage'`.
+The lake tests check a changing interval against the exact solution
+for two independent groundwater cells, rebind and an impossible
+steady balance with an otherwise converged groundwater field.

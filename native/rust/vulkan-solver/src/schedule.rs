@@ -28,6 +28,7 @@ pub struct Schedule {
     pub convertible: bool,
     pub directed: bool,
     pub reaches: usize,
+    pub lakes: usize,
     pub network: i32,
     pub sections: i32,
     pub surface: bool,
@@ -213,7 +214,8 @@ impl Schedule {
         let rules = matches!(version, b'F' | b'G') || tabular;
         let wave = matches!(version, b'E' | b'G' | b'I');
         let surface = rules || wave || version == b'D';
-        let routed = surface || matches!(version, b'7' | b'C');
+        let lake_plan = version == b'J';
+        let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
         let n = principal.len();
@@ -222,6 +224,7 @@ impl Schedule {
         if routed && !(1..=i32::MAX as usize / 10).contains(&reaches) {
             return Err("invalid reach count".into());
         }
+        let lakes = if lake_plan { count(file)? } else { 0 };
         let links = if version == b'C' || surface {
             count(file)?
         } else {
@@ -286,6 +289,7 @@ impl Schedule {
                 || old.fixed != fixed
                 || old.upload != upload
                 || old.reaches != reaches
+                || old.lakes != lakes
                 || old.directed != directed
                 || old.convertible != convertible
             {
@@ -443,7 +447,9 @@ impl Schedule {
                     )?;
                 }
             }
-            if routed {
+            if lake_plan {
+                crate::lakes::validate(&step[len..], n, lakes, transient)?;
+            } else if routed {
                 let split = len + streams::WIDTH * reaches;
                 streams::validate(&step[len..split], n)?;
                 if surface
@@ -577,6 +583,7 @@ impl Schedule {
             convertible,
             directed,
             reaches,
+            lakes,
             network,
             sections,
             surface,
