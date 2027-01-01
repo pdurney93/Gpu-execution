@@ -846,3 +846,41 @@ selected by `-k 'uzf or lake or routed or prescribed_stage'`. These
 include an isolated residual of 5e-13 across 513 cells, a single-row
 UZF balance and two independent lake contacts through rebind. The
 five DarcyWarp tests selected by `-k vulkan_lake` also passed.
+
+### Sagehen initial steady step on GTX 1050
+
+A replay of period 1 with the original heads and complete coupled
+forcing exposed stale active-set coefficients. Point smoothing had
+factored the initial drain and soil tangents only once. The point
+V-cycle now refreshes its diagonal and aggregates the current restraints
+after the physical evaluation. It retains saturated intercell weights.
+Both routed profiles exhausted 400 Krylov iterations on the frozen
+hierarchy. Both converged on the refreshed hierarchy with zero
+restarts and no alternate initial head guesses.
+
+The client supplies `Session(routed_flow=...)` in the order head RMS,
+relative imbalance, flow RMS, absolute local allowance, steady and
+transient linear forcing, outer limit and inner limit. These values
+are part of the recorded plan and echoed by the worker. The profile
+does not set channel status. A partial final Arnoldi block stops at
+the inner budget and checks the true residual before accepting it.
+
+| Profile | Newton | Krylov | Solve s | Numerical s | Prepared s | Relative imbalance | Head RMS vs tight MF6 m |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Strict | 49 | 430 | 1.484 | 1.957 | 2.698 | 2.01e-12 | 3.70e-10 |
+| jrel | 46 | 158 | 1.267 | 1.571 | 2.363 | 1.06e-9 | 5.13e-9 |
+
+These single untraced locked release measurements exclude translation.
+Both used restart 24, 80 outer iterations and 400 inner iterations as
+limits. The steady forcing was 1e-6 and 3e-4 respectively. The earlier
+traced 130,126-iteration measurement also differed in restart, forcing,
+limits and initial guesses. It cannot isolate the speedup of a single
+change. See DarcyWarp dev, benchmark_results/mf6_surface, for the input
+identity, local balance, saved stock and tightened comparisons and other
+backend results. No transient performance inference is intended.
+
+The locked release hydrology build passed four Rust control tests and
+11 worker tests selected with `-k 'routed or prescribed_stage or lake or uzf'`.
+The tests exercise replay, rebind and an inner budget shorter than the
+restart. The DarcyWarp client also exercised seven native surface restart
+and routing cases on this GPU.

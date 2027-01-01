@@ -60,6 +60,9 @@ void main() {
     // Integrated transport can retry with a smaller timestep. Stop at
     // its exact limit, including when the limit falls inside a batch.
     if(p.offset==1 && iterations>=s[18]) stopped=3.0LF;
+    // End a partial restart exactly at the routed groundwater budget.
+    // The host checks the true residual after the correction.
+    if(p.offset==2 && iterations>=double(p.row)) stopped=3.0LF;
     if(p.offset==-1) {
         // Difference of consecutive least squares solutions. Reuse y,
         // which is overwritten by the ordinary backsolve at block end.

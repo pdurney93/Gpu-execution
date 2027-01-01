@@ -836,6 +836,34 @@ class ClientTest(unittest.TestCase):
             self.assertTrue(result["physical_accepted"])
             self.assertAlmostEqual(plan.field(0)[0], 8.5)
 
+    def test_routed_forward_controls(self):
+        """Bounded FGMRES always verifies its true residual, also on rebind."""
+        import numpy as np
+
+        state = np.ones((1, 1, 12), dtype=np.uint8)
+        x = np.ones_like(state)
+        x[:, :, -1] = 0
+        ones = np.ones(state.size)
+        step = dict(source=ones, transfer=ones, ambient=8.*ones, prescribed=[],
+                    channels=[(0, 1, 7., 1., 0., .5, 10., 0., 0., 0.)])
+        fields = dict(state=state, initial=8.*ones, faces=(x, state*0, state*0),
+                      mobility=(0.*ones, -ones), periods=[step])
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        controls = (1.e-8, 1.e-10, 1.e-12, 1.e-12, 1.e-6, 1.e-6, 80, 400)
+        with Session(binary, fields, 8, routed_flow=controls) as plan:
+            for offset in (0., 1.):
+                step["source"] = ones + offset
+                plan.rebind(fields)
+                report = plan.run()[0]
+                self.assertEqual(plan.settings["routed_flow"], list(controls))
+                self.assertTrue(report["physical_accepted"])
+                np.testing.assert_allclose(plan.field(0), 9. + offset)
+                first = report["linear"][0]
+                self.assertAlmostEqual(first["target"] / first["residuals"][0], 1.e-6)
+        with Session(binary, fields, 8, routed_flow=controls[:-1] + (1,)) as plan:
+            with self.assertRaisesRegex(RuntimeError, "Krylov budget 1 exhausted"):
+                plan.run()
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

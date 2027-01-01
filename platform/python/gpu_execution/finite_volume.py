@@ -184,7 +184,7 @@ class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None, stage_closure=None):
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None, stage_closure=None, routed_flow=None):
         env = os.environ.copy()
         env['DW_VK_REPLY_TIMINGS'] = '1'
         requested = env.pop("DW_VK_STAGE_LINEAR_TOLERANCE", None)
@@ -200,6 +200,11 @@ class Session(_Worker):
             if not prescribed_stage or ims is not None or linearize or len(stage_closure) != 5:
                 raise ValueError("Expected five experimental prescribed-stage forward controls")
             env["DW_VK_STAGE_CLOSURE"] = ",".join(map(str, stage_closure))
+        env.pop("DW_VK_ROUTED_FLOW", None)
+        if routed_flow is not None:
+            if prescribed_stage or ims is not None or linearize or len(routed_flow) != 8:
+                raise ValueError("Expected eight routed forward controls without IMS or prescribed stage")
+            env["DW_VK_ROUTED_FLOW"] = ",".join(map(str, routed_flow))
         self.ims = ims
         env.pop("DW_VK_IMS", None)
         if ims is not None:
@@ -226,6 +231,8 @@ class Session(_Worker):
             if parts:
                 self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
+            if routed_flow is not None and self.settings.get("routed_flow") != list(routed_flow):
+                raise RuntimeError("Vulkan worker did not bind the requested routed flow controls")
             if stage_linear_tolerance is not None and self.settings.get("stage_linear_tolerance") != stage_linear_tolerance:
                 raise RuntimeError("Worker did not confirm prescribed-stage linear tolerance")
             if stage_closure is not None and self.settings.get("experimental_stage_closure") != list(stage_closure):

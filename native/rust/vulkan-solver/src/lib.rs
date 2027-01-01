@@ -154,25 +154,59 @@ fn stage_forcing(raw: Option<&str>) -> Result<f64> {
     Ok(tolerance)
 }
 
-fn experimental_stage_closure(raw: &str) -> Result<[f64; 5]> {
+fn physical_limits(raw: &str) -> Result<[f64; 5]> {
     let mut values = [0.; 5];
     let mut fields = raw.split(',');
     for x in &mut values {
         *x = fields
             .next()
-            .ok_or("missing stage tolerance")?
+            .ok_or("missing flow tolerance")?
             .parse::<f64>()?;
         if !x.is_finite() || *x <= 0. {
-            return Err("nonpositive or nonfinite stage tolerance".into());
+            return Err("nonpositive or nonfinite flow tolerance".into());
         }
     }
     if fields.next().is_some() || values[1] >= 1. || values[4] >= 1. {
-        return Err("invalid stage closure".into());
+        return Err("invalid flow closure".into());
     }
     Ok(values)
 }
 
+/// Physical and linear limits for a routed forward solve. No channel
+/// statuses or hydraulic inputs are inferred from numerical controls.
+#[derive(Clone, Copy, Debug)]
+struct FlowControls {
+    closure: [f64; 5],
+    transient: f64,
+    outer: usize,
+    inner: i32,
+}
+
+impl FlowControls {
+    fn parse(raw: &str) -> Result<Self> {
+        let (raw, inner) = raw.rsplit_once(',').ok_or("missing inner limit")?;
+        let (raw, outer) = raw.rsplit_once(',').ok_or("missing outer limit")?;
+        let inner = inner.parse::<i32>()?;
+        let outer = outer.parse::<usize>()?;
+        if inner <= 0 || outer == 0 {
+            return Err("invalid flow iteration budget".into());
+        }
+        let (limits, transient) = raw.rsplit_once(',').ok_or("missing flow forcing")?;
+        let transient: f64 = transient.parse()?;
+        if !(transient > 0. && transient < 1.) {
+            return Err("invalid transient flow forcing".into());
+        }
+        Ok(Self {
+            closure: physical_limits(limits)?,
+            outer,
+            inner,
+            transient,
+        })
+    }
+}
+
 struct Graph {
+    routed: Option<FlowControls>,
     restore: Replay,
     assembly: Vec<Replay>,
     save: Vec<Replay>,
@@ -184,14 +218,14 @@ struct Graph {
 
 #[derive(Clone, Copy)]
 enum Equation<'a> {
-    Groundwater(&'a Model),
+    Groundwater(&'a Model, Option<i32>),
     Scalar(Params),
 }
 
 impl Equation<'_> {
     fn params(self) -> Params {
         match self {
-            Self::Groundwater(model) => model.levels[0],
+            Self::Groundwater(model, _) => model.levels[0],
             Self::Scalar(p) => p,
         }
     }
@@ -203,6 +237,7 @@ struct KrylovGraph {
     columns: Vec<Replay>,
     correct: Option<Replay>,
     restart: usize,
+    flow_limit: Option<i32>,
 }
 impl KrylovGraph {
     unsafe fn record(e: &Engine, equation: Equation, restart: usize) -> Result<Self> {
@@ -221,6 +256,10 @@ impl KrylovGraph {
             columns,
             correct,
             restart,
+            flow_limit: match equation {
+                Equation::Groundwater(_, limit) => limit,
+                Equation::Scalar(_) => None,
+            },
         })
     }
 
@@ -273,7 +312,7 @@ impl KrylovGraph {
     ) -> Result<Replay> {
         let f = equation.params();
         let restart = f[29] as usize;
-        let ims = if matches!(equation, Equation::Groundwater(_)) {
+        let ims = if matches!(equation, Equation::Groundwater(..)) {
             Ims::read()?
         } else {
             None
@@ -287,7 +326,7 @@ impl KrylovGraph {
             p[26] = j;
             p[8] = j * p[0];
             match equation {
-                Equation::Groundwater(m) => {
+                Equation::Groundwater(m, _) => {
                     cycle(&mut cmd, &m.levels, j, 0);
                     let action = Self::route_action(&mut cmd, m, p, false);
                     cmd.launch("jacobian", action, p[0]);
@@ -319,6 +358,10 @@ impl KrylovGraph {
             }
             p[31] = 0;
             p[30] = i32::from(matches!(equation, Equation::Scalar(_)));
+            if let Equation::Groundwater(_, Some(limit)) = equation {
+                p[30] = 2;
+                p[27] = limit;
+            }
             if let Some(rule) = ims {
                 p[30] = -1;
                 p[27] = rule.inner_limit.try_into()?;
@@ -340,7 +383,7 @@ impl KrylovGraph {
     }
     unsafe fn correction(cmd: &mut Commands<'_>, equation: Equation) {
         let mut f = equation.params();
-        if matches!(equation, Equation::Groundwater(_)) {
+        if matches!(equation, Equation::Groundwater(..)) {
             if let Ok(Some(ims)) = Ims::read() {
                 f[26] = if ims.norm >= 2 { -2 } else { -1 };
             }
@@ -348,7 +391,7 @@ impl KrylovGraph {
         cmd.launch("backsolve", f, 1);
         cmd.launch("correction", f, f[0]);
         match equation {
-            Equation::Groundwater(m) => {
+            Equation::Groundwater(m, _) => {
                 let verify = Self::route_action(cmd, m, f, true);
                 cmd.launch("verify", verify, f[0]);
                 cmd.launch("combine", f, 256);
@@ -445,7 +488,12 @@ impl Graph {
         m: &Model,
         stage: Option<f64>,
         closure: Option<[f64; 5]>,
+        routed: Option<FlowControls>,
     ) -> Result<Self> {
+        let (closure, forcing) = match routed {
+            Some(flow) => (Some(flow.closure), Some(flow.transient)),
+            None => (closure, stage),
+        };
         let f = m.levels[0];
         let cmd = e.record()?;
         cmd.restore(f);
@@ -485,6 +533,9 @@ impl Graph {
             };
         }
         let refresh = m.schedule.is_some() && f[27] != 0;
+        // The point V-cycle keeps saturated faces, but active soil,
+        // stream and drain anchors must follow the current Newton state.
+        let refresh_diagonal = refresh || routed.is_some();
         let mut save = Vec::new();
         let count = m
             .schedule
@@ -520,7 +571,7 @@ impl Graph {
                     save.push(archive.finish(!m.directed())?);
                 }
             }
-            if !refresh && !m.directed() {
+            if !refresh_diagonal && !m.directed() {
                 Self::factors(&mut cmd, m);
             }
             assembly.push(cmd.finish(false)?);
@@ -583,7 +634,7 @@ impl Graph {
                 physical_args[23] = -1;
             }
             cmd.launch("physical", physical_args, p[0]);
-            if refresh {
+            if refresh_diagonal {
                 // Current-coefficient lines depend on the actual DRN/RIV
                 // active set. A rejected trial never leaves stale factors.
                 Self::factors(&mut cmd, m);
@@ -599,7 +650,7 @@ impl Graph {
                 metrics[7] = values[4].to_bits() as i32;
                 metrics[16] = (values[4].to_bits() >> 32) as i32;
             }
-            if let Some(tolerance) = stage {
+            if let Some(tolerance) = forcing {
                 metrics[10] = tolerance.to_bits() as i32;
                 metrics[11] = (tolerance.to_bits() >> 32) as i32;
             }
@@ -618,12 +669,17 @@ impl Graph {
             None
         };
         Ok(Self {
+            routed,
             restore,
             assembly,
             save,
             physical,
             directed,
-            linear: KrylovGraph::record(e, Equation::Groundwater(m), m.restart)?,
+            linear: KrylovGraph::record(
+                e,
+                Equation::Groundwater(m, routed.map(|flow| flow.inner)),
+                m.restart,
+            )?,
             pairs: sensitivity::Pair::record(e, m)?,
         })
     }
@@ -675,7 +731,7 @@ impl Stats {
                     let record = Instant::now();
                     let fresh = KrylovGraph::arnoldi(
                         e.rerecord(cmd)?,
-                        Equation::Groundwater(model),
+                        Equation::Groundwater(model, g.flow_limit),
                         k * e.batch,
                         e.batch,
                     )?;
@@ -710,6 +766,13 @@ impl Stats {
             }
             if r[1] <= r[2] || (model.is_none() && r[7] >= budget as f64) {
                 break;
+            }
+            if g.flow_limit.is_some() && r[7] >= budget as f64 {
+                return Err(format!(
+                    "Krylov budget {budget} exhausted, last true norm {:e}, target {:e}",
+                    r[1], r[2]
+                )
+                .into());
             }
             if residuals.len() >= 5 && r[1] >= 0.999 * residuals[residuals.len() - 5] {
                 if model.is_none() {
@@ -838,6 +901,8 @@ unsafe fn solve(
             return Err("plane linear limit must be within 400..4000".into());
         }
         (80, limit, 28)
+    } else if let Some(flow) = g.routed {
+        (flow.outer, flow.inner as usize, 20)
     } else {
         (2000, 2000, 20)
     };
@@ -883,6 +948,12 @@ unsafe fn solve(
         restarts += residuals.len() - 2;
         linear += now.elapsed().as_secs_f64();
         let r = stats.report;
+        if trace {
+            eprintln!(
+                "FGMRES {} iterations initial {:e} final {:e} target {:e}",
+                r[7], residuals[0], r[1], r[2]
+            );
+        }
         krylov += r[7] as u32;
         fn merit(trial: &[f64; REPORT], previous: &[f64; REPORT]) -> f64 {
             let flow = trial[9] / previous[9].max(1e-12);
@@ -981,7 +1052,10 @@ unsafe fn solve(
     let elapsed = start.elapsed().as_secs_f64();
     let r = stats.report;
     let mut budget = String::new();
-    let surface = model.schedule.as_ref().is_some_and(|s| s.lakes + s.soils > 0);
+    let surface = model
+        .schedule
+        .as_ref()
+        .is_some_and(|s| s.lakes + s.soils > 0);
     let peak = if surface {
         format!(r#""max_cell_residual":{},"#, r[15])
     } else {
@@ -1205,7 +1279,7 @@ impl Plan {
                 Ok(text)
                     if stage.is_some() && Ims::read()?.is_none() && model.sensitivity.is_none() =>
                 {
-                    Some(experimental_stage_closure(&text)?)
+                    Some(physical_limits(&text)?)
                 }
                 Err(env::VarError::NotPresent) => None,
                 _ => {
@@ -1214,12 +1288,32 @@ impl Plan {
                     )
                 }
             };
-            let graph = Graph::record(&e, &model, stage, closure)?;
+            let routed = match env::var("DW_VK_ROUTED_FLOW") {
+                Ok(text) if stage.is_none() && Ims::read()?.is_none()
+                    && !model.directed() && model.sensitivity.is_none()
+                    && model.schedule.as_ref().is_some_and(|s| s.reaches > 0) =>
+                {
+                    Some(FlowControls::parse(&text)?)
+                }
+                Err(env::VarError::NotPresent) => None,
+                _ => return Err("routed controls require a forward stream solve without IMS or prescribed-stage controls".into()),
+            };
+            let graph = Graph::record(&e, &model, stage, closure, routed)?;
             let record = now.elapsed().as_secs_f64();
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                match routed {
+                    Some(flow) => {
+                        let [head, relative, absolute, local, steady] = flow.closure;
+                        format!(
+                            "[{head},{relative},{absolute},{local},{steady},{},{},{}]",
+                            flow.transient, flow.outer, flow.inner
+                        )
+                    }
+                    None => "null".into(),
+                },
                 match stage {
                     Some(x) => x.to_string(),
                     None => "null".to_string(),
@@ -1435,7 +1529,7 @@ mod ims_tests {
     #[test]
     fn experimental_limits_require_five_positive_numbers() {
         assert_eq!(
-            super::experimental_stage_closure("1e-4,0.002,1e-6,0.01,3e-4").unwrap(),
+            super::physical_limits("1e-4,0.002,1e-6,0.01,3e-4").unwrap(),
             [1e-4, 0.002, 1e-6, 0.01, 3e-4]
         );
         for value in [
@@ -1445,9 +1539,25 @@ mod ims_tests {
             "1,0.1,0,1",
             "1,0.1,1,1,1",
         ] {
-            assert!(super::experimental_stage_closure(value).is_err());
+            assert!(super::physical_limits(value).is_err());
         }
     }
+    #[test]
+    fn routed_flow_controls_require_both_budgets() {
+        use super::FlowControls;
+        let valid = FlowControls::parse("1e-8,1e-10,1e-12,1e-12,1e-6,1e-6,80,400").unwrap();
+        assert_eq!((valid.outer, valid.inner), (80, 400));
+        for suffix in [
+            "NaN,80,400",
+            "1,80,400",
+            "1e-6,0,400",
+            "1e-6,80,-1",
+            "1e-6,80",
+        ] {
+            assert!(FlowControls::parse(&format!("1e-8,1e-10,1e-12,1e-12,1e-6,{suffix}")).is_err());
+        }
+    }
+
     #[test]
     fn prescribed_stage_linear_target() {
         assert_eq!(stage_forcing(None).unwrap(), 1e-5);
