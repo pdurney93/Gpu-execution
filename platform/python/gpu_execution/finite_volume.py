@@ -401,11 +401,12 @@ class Session(_Worker):
     def rebind(self, inputs):
         """Revalidate compatible new inputs while retaining the device plan."""
         parts = _parts(inputs, linearize=self.settings["linearized"])
+        self.last_period_rebind = False
         if self._resident is not None and parts:
             self._stage_frame(parts)
             self._call("rebind " + self._resident.path)
         elif parts:
-            if self._replace_faces(parts):
+            if self._replace_periods(parts) or self._replace_faces(parts):
                 return
             self._send(parts, initial=False)
             self._receive()
@@ -417,8 +418,46 @@ class Session(_Worker):
         # Only snapshot small physical plans. All mutable client fields,
         # including the mask and storage datum, must match bit for bit.
         self._static = None
+        self._period_grid = None
+        self.last_period_rebind = False
+        if (parts and self._resident is None and self.settings.get("period_rebind")
+                and parts[0][7:8] in (b"3", b"5", b"J", b"K", b"L", b"M")
+                and len(parts[1]) * 25 <= 64 << 20):
+            # The shape, mask and positive faces determine the grid and its
+            # diagonal. Snapshot their bytes, including signed zero. A view
+            # or array identity cannot prove equality after in-place updates.
+            self._period_grid = tuple(bytes(field) for field in parts[:2] + parts[5:8])
         if parts and self.settings.get("face_rebind") and sum(map(len, parts)) <= 64 << 20:
             self._static = tuple(bytes(field) for field in parts[:4] + parts[8:])
+
+    def _replace_periods(self, parts):
+        if self._period_grid is None:
+            return False
+        import numpy as np
+
+        for old, field in zip(self._period_grid, parts[:2] + parts[5:8]):
+            if len(old) != len(field) or not np.array_equal(
+                    np.frombuffer(old, dtype="u1"), np.frombuffer(field, dtype="u1")):
+                return False
+        state = np.frombuffer(parts[1], dtype="u1")
+        initial = np.frombuffer(parts[2], dtype="<f8")
+        if not (np.abs(initial) < 1e20).all():
+            # Let the full decoder diagnose inactive-site errors too.
+            return False
+        # All scheduled base source planes are zero by construction.
+        # Carry both free and prescribed initial values in DIS order.
+        heads = [memoryview(initial[state == kind]).cast("B") for kind in (1, 2)]
+        payload = heads + parts[8:]
+        self.last_expanded_bytes = sum(map(len, parts))
+        self.last_input_bytes = sum(map(len, payload))
+        start = perf_counter()
+        self._child.stdin.write(f"replace_periods {self.last_input_bytes}\n".encode())
+        self._child.stdin.writelines(payload)
+        self._child.stdin.flush()
+        self.last_send_seconds = perf_counter() - start
+        self._receive()
+        self.last_period_rebind = True
+        return True
 
     def _replace_faces(self, parts):
         if self._static is None or len(parts) != len(self._static) + 4:

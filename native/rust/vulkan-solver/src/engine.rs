@@ -1210,6 +1210,7 @@ mod tests {
             rows: n,
             restart: 4,
             schedule: None,
+            period_grid: None,
             sensitivity: None,
         };
         let factor = 1.125;
@@ -1281,6 +1282,7 @@ mod tests {
             rows: n,
             restart: 3,
             schedule: None,
+            period_grid: None,
             sensitivity: None,
         };
         for _ in 0..2 {

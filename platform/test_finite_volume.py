@@ -293,6 +293,42 @@ class ClientTest(unittest.TestCase):
             plan.run()
             np.testing.assert_allclose(plan.field(0), [12., 13.])
 
+    def test_forward_period_grid_rebind(self):
+        import numpy as np
+
+        state = np.array([[[2, 1]], [[2, 1]]])
+        horizontal = np.array([[[2., 0.]], [[4., 0.]]])
+        vertical = np.array([[[0., 1.]], [[0., 0.]]])
+        step = dict(source=[.25, -.5], prescribed=[9., 8.], transient=True,
+                    storage=[.5, 1.], yield_rates=[1., 0.])
+        fields = dict(state=state, initial=[9., 9., 8., 8.], faces=(horizontal, state*0, vertical),
+                      mobility=([6., 0., 6., 0.], [5., -6., 5., -6.]), periods=[step])
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        with Session(binary, fields, 4, lines=True) as plan:
+            plan.run()
+            fields["initial"] = [8., 8., 9., 9.]
+            step["source"] = [.5, -.25]
+            plan.rebind(fields)
+            self.assertTrue(plan.last_period_rebind)
+            self.assertLess(plan.last_input_bytes, plan.last_expanded_bytes)
+            plan.run()
+            accepted = np.array(plan.field(0))
+            with Session(binary, fields, 4, lines=True) as reference:
+                reference.run()
+                np.testing.assert_array_equal(accepted, reference.field(0))
+            step["storage"][0] = -1.
+            with self.assertRaises(RuntimeError):
+                plan.rebind(fields)
+            np.testing.assert_array_equal(accepted, plan.field(0))
+            step["storage"][0] = .5
+            horizontal *= .75
+            plan.rebind(fields)
+            self.assertFalse(plan.last_period_rebind)
+            plan.run()
+            with Session(binary, fields, 4, lines=True) as reference:
+                reference.run()
+                np.testing.assert_array_equal(plan.field(0), reference.field(0))
+
     def test_transient_line_conductivity_rebind(self):
         import numpy as np
 

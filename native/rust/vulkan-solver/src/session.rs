@@ -127,6 +127,9 @@ fn serve(mut plan: Plan) -> Result<()> {
         let result = if let Some(length) = command.strip_prefix("replace ") {
             plan.rebind_reader(&mut input, length.parse()?)
                 .map(|_| Vec::new())
+        } else if let Some(length) = command.strip_prefix("replace_periods ") {
+            plan.rebind_periods(&mut input, length.parse()?)
+                .map(|_| Vec::new())
         } else if let Some(length) = command.strip_prefix("replace_shared ") {
             replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
         } else if command == "replace_faces" {

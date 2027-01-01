@@ -3,39 +3,45 @@
 //! decisions. Equal buffer sizes alone are insufficient for reuse.
 use crate::{model::Model, Plan, Result};
 
+use crate::schedule::Schedule;
+
+fn same_series(first: Option<&Schedule>, second: Option<&Schedule>) -> bool {
+    match (first, second) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.steps == b.steps
+                && a.upload == b.upload
+                && a.compact_seed == b.compact_seed
+                && (a.compact_seed.is_some() || a.forcing.len() == b.forcing.len())
+                && a.history == b.history
+                && a.fixed == b.fixed
+                && a.convertible == b.convertible
+                && a.directed == b.directed
+                && a.reaches == b.reaches
+                && a.providers == b.providers
+                && a.lakes == b.lakes
+                && a.soils == b.soils
+                && a.soil_start == b.soil_start
+                && a.soil_scratch == b.soil_scratch
+                && a.soil_stride == b.soil_stride
+                && a.lake_levels == b.lake_levels
+                && a.lake_channels == b.lake_channels
+                && a.mixed_storage == b.mixed_storage
+                && a.shared_restraint == b.shared_restraint
+                && a.network == b.network
+                && a.surface == b.surface
+                && a.wave == b.wave
+                && a.sections == b.sections
+                && a.exchanges == b.exchanges
+                && a.shared_bytes == b.shared_bytes
+        }
+        _ => false,
+    }
+}
+
 impl Model {
     fn compatible(&self, other: &Self) -> bool {
-        let series = match (&self.schedule, &other.schedule) {
-            (None, None) => true,
-            (Some(a), Some(b)) => {
-                a.steps == b.steps
-                    && a.upload == b.upload
-                    && a.compact_seed == b.compact_seed
-                    && (a.compact_seed.is_some() || a.forcing.len() == b.forcing.len())
-                    && a.history == b.history
-                    && a.fixed == b.fixed
-                    && a.convertible == b.convertible
-                    && a.directed == b.directed
-                    && a.reaches == b.reaches
-                    && a.providers == b.providers
-                    && a.lakes == b.lakes
-                    && a.soils == b.soils
-                    && a.soil_start == b.soil_start
-                    && a.soil_scratch == b.soil_scratch
-                    && a.soil_stride == b.soil_stride
-                    && a.lake_levels == b.lake_levels
-                    && a.lake_channels == b.lake_channels
-                    && a.mixed_storage == b.mixed_storage
-                    && a.shared_restraint == b.shared_restraint
-                    && a.network == b.network
-                    && a.surface == b.surface
-                    && a.wave == b.wave
-                    && a.sections == b.sections
-                    && a.exchanges == b.exchanges
-                    && a.shared_bytes == b.shared_bytes
-            }
-            _ => false,
-        };
+        let series = same_series(self.schedule.as_ref(), other.schedule.as_ref());
         let derivatives = match (&self.sensitivity, &other.sensitivity) {
             (None, None) => true,
             (Some(a), Some(b)) => {
@@ -176,6 +182,85 @@ impl Plan {
         self.model = next;
         // The first run must rebuild Galerkin factors even when the steady
         // reuse option is enabled and the previous plan was converged.
+        self.completed = 0;
+        self.transfer_failed = false;
+        Ok(())
+    }
+}
+
+impl Plan {
+    /// Reuse a validated lattice, fine faces, connectivity, permutation
+    /// and hierarchy. The new frame carries initial heads in DIS free then
+    /// fixed order followed by the ordinary complete period payload.
+    pub fn rebind_periods(&mut self, input: impl std::io::Read, length: u64) -> Result<()> {
+        let mut frame = crate::Frame::new(input, length);
+        let result = self.replace_periods(&mut frame);
+        frame.finish()?;
+        result
+    }
+
+    fn replace_periods(&mut self, mut frame: impl crate::Source) -> Result<()> {
+        if self.transfer_failed {
+            return Err("rebuild plan after failed transfer".into());
+        }
+        let m = &self.model;
+        let grid = m
+            .period_grid
+            .as_ref()
+            .ok_or("new plan required for this grid")?;
+        let old = m.schedule.as_ref().ok_or("missing schedule")?;
+        let n = m.rows;
+        let mut initial = vec![0.; n + old.fixed];
+        crate::model::read_field(&mut frame, &mut initial)?;
+        if initial.iter().any(|x| !x.is_finite() || x.abs() >= 1e20) {
+            return Err("invalid initial or source data".into());
+        }
+        let mut fine = m.levels[0];
+        let scale = 2 * n + old.fixed + 1;
+        let mut doubles = grid.doubles;
+        // Only lake and UZF binding appends to the spatial indices. Keep
+        // the existing buffer untouched until all new indices are verified.
+        let lakes = matches!(grid.version, b'J' | b'K' | b'L' | b'M');
+        let mut indices = if lakes {
+            m.indices[..grid.indices].to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut schedule = Schedule::read(
+            &mut frame,
+            (&mut fine, &mut indices),
+            &mut doubles,
+            &m.input[scale..scale + n],
+            old.fixed,
+            grid.version,
+            Some(old),
+        )?;
+        schedule.check_grounding(n, &grid.unrestrained)?;
+        if lakes {
+            crate::lakes::bind(&mut schedule, n, &mut indices, &mut doubles)?;
+        }
+        if frame.remaining()? != 0
+            || fine != m.levels[0]
+            || doubles != m.doubles
+            || (lakes && indices != m.indices)
+            || !same_series(Some(old), Some(&schedule))
+        {
+            return Err("period layout changed, build a new plan".into());
+        }
+        self.ready = false;
+        self.transfer_failed = true;
+        let fixed = old.fixed;
+        let m = &mut self.model;
+        for (i, &value) in initial[..n].iter().enumerate() {
+            m.input[m.indices[i] as usize] = value;
+        }
+        m.input[n + 1..n + 1 + fixed].copy_from_slice(&initial[n..]);
+        m.schedule = Some(schedule);
+        // SAFETY: all prior submissions have completed. The checked layout
+        // uses exactly the same offsets and capacities as the recorded plan.
+        unsafe {
+            self.engine.install(m)?;
+        }
         self.completed = 0;
         self.transfer_failed = false;
         Ok(())

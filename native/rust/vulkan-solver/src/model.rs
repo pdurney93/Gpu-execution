@@ -30,7 +30,53 @@ pub(super) fn read_field(file: &mut impl crate::Source, tail: &mut [f64]) -> Res
 }
 
 pub type Params = [i32; 32];
+/// State retained from decoding the immutable finite-volume grid.
+/// Revalidating a new forcing must cover the same connected components.
+pub(super) struct PeriodGrid {
+    pub version: u8,
+    pub doubles: usize,
+    pub indices: usize,
+    pub unrestrained: Vec<Vec<usize>>,
+}
+
+impl Schedule {
+    pub(super) fn check_grounding(&mut self, n: usize, unrestrained: &[Vec<usize>]) -> Result<()> {
+        let s = self;
+        // A common displacement bound applies to a connected component
+        // without prescribed heads. Only share a device reduction when
+        // every free row belongs to one permanent component.
+        let confined = !s.convertible
+            || s.forcing[2 * n + s.fixed..3 * n + s.fixed]
+                .iter()
+                .all(|&height| height < 0.);
+        s.shared_restraint = confined && unrestrained.len() == 1 && unrestrained[0].len() == n;
+        for step in &s.steps {
+            let transfer = step.ghb as usize - s.upload;
+            let storage = step.storage as usize - s.upload;
+            for rows in unrestrained {
+                let mut anchored = false;
+                for &r in rows {
+                    // A convertible cell can dry. Never count its capacity,
+                    // yield or a switching exchange as a permanent datum.
+                    let confined = !s.convertible || s.forcing[2 * n + s.fixed + r] < 0.;
+                    if s.forcing[transfer + r] > 0.
+                        || (step.transient && confined && s.forcing[storage + r] > 0.)
+                    {
+                        anchored = true;
+                        break;
+                    }
+                }
+                if !anchored && !s.river_restraint(step, rows, n) {
+                    return Err("ungrounded free component with singular diagonal".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Model {
+    pub(super) period_grid: Option<PeriodGrid>,
     pub levels: Vec<Params>,
     pub planes: bool,
     pub indices: Vec<i32>,
@@ -616,6 +662,7 @@ impl Model {
         } else {
             None
         };
+        let grid_doubles = doubles;
         let mut schedule = if scheduled {
             let layout = if let Some(old) = bound_model {
                 if n != old.rows || cells != old.cells {
@@ -638,36 +685,19 @@ impl Model {
             None
         };
         if let Some(s) = &mut schedule {
-            // A common displacement bound applies to a connected component
-            // without prescribed heads. Only share a device reduction when
-            // every free row belongs to one permanent component.
-            let confined = !s.convertible
-                || s.forcing[2 * n + s.fixed..3 * n + s.fixed]
-                    .iter()
-                    .all(|&height| height < 0.);
-            s.shared_restraint = confined && unrestrained.len() == 1 && unrestrained[0].len() == n;
-            for step in &s.steps {
-                let transfer = step.ghb as usize - s.upload;
-                let storage = step.storage as usize - s.upload;
-                for rows in &unrestrained {
-                    let mut anchored = false;
-                    for &r in rows {
-                        // A convertible cell can dry. Never count its capacity,
-                        // yield or a switching exchange as a permanent datum.
-                        let confined = !s.convertible || s.forcing[2 * n + s.fixed + r] < 0.;
-                        if s.forcing[transfer + r] > 0.
-                            || (step.transient && confined && s.forcing[storage + r] > 0.)
-                        {
-                            anchored = true;
-                            break;
-                        }
-                    }
-                    if !anchored && !s.river_restraint(step, rows, n) {
-                        return Err("ungrounded free component with singular diagonal".into());
-                    }
-                }
-            }
+            s.check_grounding(n, &unrestrained)?;
         }
+        let period_grid =
+            if !linearized && matches!(header[7], b'3' | b'5' | b'J' | b'K' | b'L' | b'M') {
+                Some(PeriodGrid {
+                    version: header[7],
+                    doubles: grid_doubles,
+                    indices: indices.len(),
+                    unrestrained,
+                })
+            } else {
+                None
+            };
         if storage_lakes {
             if linearized {
                 return Err("lake history differentiation is unsupported".into());
@@ -730,6 +760,7 @@ impl Model {
             sensitivity
         };
         Ok(Self {
+            period_grid,
             sensitivity,
             schedule,
             levels,

@@ -664,7 +664,10 @@ impl Schedule {
                 let range = begin + pair[0]..begin + pair[1];
                 // A single plane needs no lookup. In particular its
                 // source immediately follows the three shift parameters.
-                let pos = if steps == 1 {
+                // In a rolling UZF batch the next forcing can split any
+                // pair of identical periods. Keep stable offsets rather
+                // than rebuilding every pipeline on a wet/dry transition.
+                let pos = if steps == 1 || compact {
                     cursor = range.end;
                     range.start
                 } else if let Some(prior) = bound {

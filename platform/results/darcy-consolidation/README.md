@@ -1053,3 +1053,37 @@ in a private memory file inherited by the worker. The encoder compares
 bytes with the last staged image. The decoder still validates every
 field. On 100k cells host send time fell from 0.343 to 0.113 s but
 numerical time rose from 2.124 to 2.275 s. Pipes remain the default.
+
+### Reusing the finite-volume grid across schedules
+
+The release worker advertises `period_rebind` on compatible forward
+grids. Session keeps a bounded byte snapshot of the shape, mask and
+three positive face planes. When all bits match, it sends the new
+initial heads and a complete physical schedule. Grid numbering,
+multigrid indices, topology and the recorded plan remain resident.
+The worker checks all period values, restraint, storage, addressing
+and lake or UZF bindings before replacing accepted state. A changed
+mask, face, format or incompatible plan still goes through ordinary
+validation. Linearisation and calibration retain their original protocols.
+
+A rolling DWVK000M batch reserves distinct forcing slots for successive
+periods. This prevents accidental sharing in the first dry periods from
+invalidating the plan on later rainfall. On a GTX 1050, the two drain
+examples went from nine rejected rebinds each to zero. The 346-step
+stream case went from sixteen to zero. Production jrel numerical times
+changed from 6.97 to 4.65 s, 7.24 to 4.48 s and 32.25 to 27.35 s.
+The 38, 38 and 50 replay fields respectively matched exactly, including
+the final checkpoint state. The 100,000-cell coupled replay matched
+on all 33 fields.
+
+For the 1.25 million cell convertible case with 20 intervals, worker
+send time fell from 11.93 to 2.87 s, numerical time from 26.07 to 15.54 s
+and prepared process time from 41.11 to 24.88 s. Every output head
+matched byte for byte. The checkpoint payloads agree apart from journal
+metadata. CPU thermal events make these diagnostic comparisons. See
+the gpu27 reports in GroundwaterBenchmarks for complete timings.
+
+Reproduce with the locked hydrology release worker, the platform
+finite-volume suite, then the GroundwaterBenchmarks campaign groups
+`surface`, `layered` and `scale`. Run DarcyWarp's
+`working_tests/mf6_surface_replay.py` on the two solution directories.
