@@ -698,9 +698,20 @@ class ClientTest(unittest.TestCase):
                     self.assertLessEqual(peak, np.sqrt(2.) * reports[i]["physical_rms"])
                     np.testing.assert_array_equal(values[4:], 0.)
                     previous = stage
+            installed = plan.field(1)
             later[2, 0] = 1.
             with self.assertRaisesRegex(RuntimeError, "contact mapping"):
                 plan.rebind(fields)
+            # Both steps now agree with each other, but the binding must
+            # still reject their common change to the installed row lists.
+            records[2, 0] = 1.
+            with self.assertRaisesRegex(RuntimeError, "contact mapping"):
+                plan.rebind(fields)
+            np.testing.assert_array_equal(plan.field(1), installed)
+            records[2, 0] = later[2, 0] = 0.
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_array_equal(plan.field(1), installed)
 
     def test_lake_internal_constant_balance(self):
         import numpy as np

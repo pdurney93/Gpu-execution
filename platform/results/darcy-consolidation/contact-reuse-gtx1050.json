@@ -1,0 +1,927 @@
+{
+  "100000": {
+    "replay": {
+      "steps": 5,
+      "changes": {
+        "head": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_chterm": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_evap": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_ext_outlet": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_next_stage": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_outflow_gw": {
+          "count": 5000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_precip": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_qsto": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_residual": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_volume": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_withr": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_applied": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_gwd": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_gwet": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_infiltration": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_next_wcold": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_outflow_gw": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_percolation": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_qsto": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_recharge": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_rejected": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_storage_volume": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_uzet": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_lak_0_stage": {
+          "count": 1,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_dp": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_fl": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_landtop": {
+          "count": 50000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_nwav": {
+          "count": 50000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_petmax": {
+          "count": 50000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_sp": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_th": {
+          "count": 250000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_watabold": {
+          "count": 50000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_wcold": {
+          "count": 50000,
+          "rms": 0.0,
+          "maximum": 0.0
+        }
+      },
+      "before": {
+        "identity": {
+          "dw": "b80b811d93a29fcf29ca50ac6d83534ffd85c975+patch.923c31b24d8ba978ed5dcebd23776a952b9bfd13fc19d3656409d542e44854b0",
+          "setup_sha256": "757b2e1c5b27d708cb2df1f6af1659251a10f46f3f2defa95e6ca234a850c66d",
+          "mode": "jrel",
+          "engine": "dw-vulkan",
+          "checkpoint_interval": 4,
+          "worker": "d2192b2e9ae3d54f05d09d06713f0563f19a965070430a480ecd2ce9f99526b5",
+          "frame": "auto",
+          "wave_reply": "auto",
+          "profiling": false
+        },
+        "timing": {
+          "prepared_seconds": 2.754824033996556,
+          "checkpoint_interval": 4,
+          "solve_seconds": 0.44641752700000004,
+          "backend": "direct_vulkan",
+          "convergence_mode": "jrel",
+          "requested_relative_tolerance": null,
+          "steps": 5,
+          "physical_model_id": "sha256-v1:2172fd811b9c72b5e63ef4fa0af073206dcf4f6af9b7ab827ff2808983dcd981",
+          "numerical_seconds": 1.4595838110224897,
+          "checkpoint_bytes": 15610768,
+          "peak_rss_kib": 313996
+        },
+        "head_sha256": "20a1c356da42a977aff7f303080d8af8c8c0b963fb645a458f346e4236ea1e4f",
+        "cooling_s": 0.0,
+        "package_throttle_delta": 82,
+        "work": {
+          "outer_iterations": 10,
+          "krylov_iterations": 21,
+          "krylov_restarts": 0,
+          "numerical_solution_seconds": 1.4595838110224897,
+          "solve_seconds": 0.44641752700000004,
+          "numerical_setup_seconds": 0.6812903690818792,
+          "solution_retrieval_seconds": 0.33187591494061053,
+          "production_acceptance_seconds": 0.07062857603887096,
+          "independent_acceptance_seconds": 0,
+          "worker_send_seconds": 0.10185629804618657,
+          "worker_topology_s": 0.074302713,
+          "worker_pipelines_s": 0.202068035,
+          "worker_record_s": 0.005805298,
+          "worker_setup_s": 0.373783971,
+          "dispatches": 2240,
+          "worker_submissions": 40,
+          "worker_gpu_ns": 433104992,
+          "worker_wait_ns": 444775543,
+          "worker_submit_ns": 1301256,
+          "worker_encode_ns": 0,
+          "worker_downloads": 35,
+          "worker_input_bytes": 53303776,
+          "worker_expanded_bytes": 191301520,
+          "worker_period_rebinds": 4,
+          "worker_device_seed_bytes": 41600000,
+          "bulk_upload_bytes": 136809116,
+          "bulk_download_bytes": 97000600,
+          "bulk_upload_seconds": 0.030307283000000004,
+          "bulk_download_seconds": 0.091788145,
+          "solver_report_bytes": 5600,
+          "sparse_recovery_solves": 0,
+          "hierarchy_graph_replays": 0,
+          "physical_rms_p50_p95_max": [
+            0.00014719844975964193,
+            0.0002010103166303956,
+            0.00020445372416231348
+          ],
+          "relative_cell_imbalance_p50_p95_max": [
+            9.975590935488297e-06,
+            1.2690711621989872e-05,
+            1.2997937047426036e-05
+          ],
+          "head_residual_rms_p50_p95_max": [
+            2.8417355727884216e-07,
+            5.678272022150848e-07,
+            6.328625594480714e-07
+          ]
+        },
+        "rejected_rebinds": {}
+      },
+      "after": {
+        "identity": {
+          "dw": "b80b811d93a29fcf29ca50ac6d83534ffd85c975+patch.923c31b24d8ba978ed5dcebd23776a952b9bfd13fc19d3656409d542e44854b0",
+          "setup_sha256": "757b2e1c5b27d708cb2df1f6af1659251a10f46f3f2defa95e6ca234a850c66d",
+          "mode": "jrel",
+          "engine": "dw-vulkan",
+          "checkpoint_interval": 4,
+          "worker": "ee2c388f16dff2ff7112c90b9be9d0addbef873665f2a4b7ea3be97947be9e14",
+          "frame": "auto",
+          "wave_reply": "auto",
+          "profiling": false
+        },
+        "timing": {
+          "prepared_seconds": 2.6505834109848365,
+          "checkpoint_interval": 4,
+          "solve_seconds": 0.459348647,
+          "backend": "direct_vulkan",
+          "convergence_mode": "jrel",
+          "requested_relative_tolerance": null,
+          "steps": 5,
+          "physical_model_id": "sha256-v1:2172fd811b9c72b5e63ef4fa0af073206dcf4f6af9b7ab827ff2808983dcd981",
+          "numerical_seconds": 1.3597554278810091,
+          "checkpoint_bytes": 15610768,
+          "peak_rss_kib": 313732
+        },
+        "head_sha256": "20a1c356da42a977aff7f303080d8af8c8c0b963fb645a458f346e4236ea1e4f",
+        "cooling_s": 0.0,
+        "package_throttle_delta": 88,
+        "work": {
+          "outer_iterations": 10,
+          "krylov_iterations": 21,
+          "krylov_restarts": 0,
+          "numerical_solution_seconds": 1.3597554278810091,
+          "solve_seconds": 0.459348647,
+          "numerical_setup_seconds": 0.6236781210127689,
+          "solution_retrieval_seconds": 0.27672865986824036,
+          "production_acceptance_seconds": 0.058845555991865695,
+          "independent_acceptance_seconds": 0,
+          "worker_send_seconds": 0.1138558560051024,
+          "worker_topology_s": 0.08789846,
+          "worker_pipelines_s": 0.16730522,
+          "worker_record_s": 0.004909465,
+          "worker_setup_s": 0.346673811,
+          "dispatches": 2240,
+          "worker_submissions": 40,
+          "worker_gpu_ns": 449366720,
+          "worker_wait_ns": 457736230,
+          "worker_submit_ns": 1276704,
+          "worker_encode_ns": 0,
+          "worker_downloads": 35,
+          "worker_input_bytes": 53303776,
+          "worker_expanded_bytes": 191301520,
+          "worker_period_rebinds": 4,
+          "worker_device_seed_bytes": 41600000,
+          "bulk_upload_bytes": 136809116,
+          "bulk_download_bytes": 97000600,
+          "bulk_upload_seconds": 0.026933026,
+          "bulk_download_seconds": 0.087455987,
+          "solver_report_bytes": 5600,
+          "sparse_recovery_solves": 0,
+          "hierarchy_graph_replays": 0,
+          "physical_rms_p50_p95_max": [
+            0.00014719844975964193,
+            0.0002010103166303956,
+            0.00020445372416231348
+          ],
+          "relative_cell_imbalance_p50_p95_max": [
+            9.975590935488297e-06,
+            1.2690711621989872e-05,
+            1.2997937047426036e-05
+          ],
+          "head_residual_rms_p50_p95_max": [
+            2.8417355727884216e-07,
+            5.678272022150848e-07,
+            6.328625594480714e-07
+          ]
+        },
+        "rejected_rebinds": {}
+      }
+    },
+    "metrics": {
+      "revision": {
+        "dw": "b80b811d93a29fcf29ca50ac6d83534ffd85c975+patch.923c31b24d8ba978ed5dcebd23776a952b9bfd13fc19d3656409d542e44854b0",
+        "gpu": "94dcfedc27f9e3799cf3c6ac98008ff637975757+patch.e6cbd9738ece80e9975edcafcd2e6676d5aea62432710c73e036294380d6a9b7",
+        "bench": "d0ccf26ba7361c216ffcb99a7e34fa0b7c03f2ba",
+        "rust_extension": "bf2f73c3629e2058b2db329ada4da0e9bc980dcaa10bfc16e99ea178f8622b5c",
+        "worker": "ee2c388f16dff2ff7112c90b9be9d0addbef873665f2a4b7ea3be97947be9e14"
+      },
+      "peak_rss_mib": 477.3,
+      "gpu_name": "NVIDIA GeForce GTX 1050",
+      "minimum": {
+        "cpu_c": 84.0,
+        "thermal_limit": 0,
+        "board_mib": 472,
+        "free_vram_mib": 3409,
+        "gpu_c": 81,
+        "available_mib": 10781,
+        "disk_mib": 16475,
+        "gpu_mhz": 696
+      },
+      "maximum": {
+        "cpu_c": 98.0,
+        "thermal_limit": 0,
+        "board_mib": 686,
+        "free_vram_mib": 3623,
+        "gpu_c": 84,
+        "available_mib": 11031,
+        "disk_mib": 16548,
+        "gpu_mhz": 1670
+      },
+      "process_s": 2.9854696370312013,
+      "audit_s": 4.690466870961245,
+      "package_throttle_delta": 88,
+      "ledger": {
+        "steps": 5,
+        "path": {
+          "line_steps": 0,
+          "point_steps": 5,
+          "unknown_smoothing_steps": 0,
+          "layouts": {
+            "packed": 5
+          },
+          "methods": {
+            "fgmres": 5
+          },
+          "cycles": {
+            "v": 5
+          }
+        },
+        "steady_rates": {},
+        "transient_volumes": {
+          "CHD": 0.0,
+          "GHB": 195415.25450598873,
+          "DRN": 0.0,
+          "RIV": 0.0,
+          "STO": -4586334.060136086,
+          "RCH": 0.0,
+          "WEL": 0.0,
+          "applied": 4062500.0000000005,
+          "rejected_and_seepage": 0.0,
+          "soil_et": 0.0,
+          "gw_et": 0.0,
+          "soil_storage": 308448.85391609394,
+          "lak_precip": 52500.0,
+          "lak_evap": 0.0,
+          "lak_withr": 0.0,
+          "lak_ext_outlet": 0.0,
+          "lak_chterm": 0.0,
+          "lak_qsto": -32487.364642806817,
+          "lake_inflow": 0.0,
+          "groundwater_CHD_in": 0.0,
+          "groundwater_GHB_in": 215410.03777585423,
+          "groundwater_DRN_in": 0.0,
+          "groundwater_RIV_in": 0.0,
+          "groundwater_STO_in": 0.0,
+          "groundwater_LAK_in": 20012.63535717962,
+          "groundwater_UZF_in": 4370948.800309252,
+          "groundwater_RCH_in": 0.0,
+          "groundwater_WEL_in": 0.0,
+          "groundwater_CHD_out": 0.0,
+          "groundwater_GHB_out": 19994.783269865482,
+          "groundwater_DRN_out": 0.0,
+          "groundwater_RIV_out": 0.0,
+          "groundwater_STO_out": 4586334.060136086,
+          "groundwater_LAK_out": 0.0,
+          "groundwater_UZF_out": 0.0,
+          "groundwater_RCH_out": 0.0,
+          "groundwater_WEL_out": 0.0,
+          "residual_gwf": 42.630036333428336,
+          "residual_uzf": 0.05360684263545813,
+          "residual_lak": 1.3567953121512085e-08,
+          "residual_system": 42.68364318954884,
+          "residual_cancellation": -8.291560031163197e-11
+        },
+        "absolute_rate_p50_p95_max": {
+          "gwf": [
+            7.292867143403782,
+            10.09057947799829,
+            10.59865683586986
+          ],
+          "uzf": [
+            0.001472724077757448,
+            0.016367696085944773,
+            0.01677642425056547
+          ],
+          "lak": [
+            2.4143446353264153e-08,
+            4.596231519826688e-08,
+            4.716275725513697e-08
+          ],
+          "system": [
+            7.2928671059671615,
+            10.106947196476812,
+            10.615433284147002
+          ],
+          "cancellation": [
+            5.820766091346741e-11,
+            1.0531948646530507e-10,
+            1.1687006917782128e-10
+          ],
+          "local_uzf": [
+            2.9454557903818568e-08,
+            3.2735393595828555e-07,
+            3.3552848499596166e-07
+          ],
+          "local_lak": [
+            2.418119038338773e-08,
+            4.60058799944818e-08,
+            4.7202775022014976e-08
+          ]
+        }
+      }
+    }
+  },
+  "1000000": {
+    "replay": {
+      "steps": 5,
+      "changes": {
+        "head": {
+          "count": 5000000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_chterm": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_evap": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_ext_outlet": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_next_stage": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_outflow_gw": {
+          "count": 10000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_precip": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_qsto": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_residual": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_volume": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "lak_withr": {
+          "count": 5,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_applied": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_gwd": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_gwet": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_infiltration": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_next_wcold": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_outflow_gw": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_percolation": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_qsto": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_recharge": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_rejected": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_storage_volume": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "uzf_uzet": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_lak_0_stage": {
+          "count": 1,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_dp": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_fl": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_landtop": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_nwav": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_petmax": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_sp": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_th": {
+          "count": 2500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_watabold": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        },
+        "checkpoint_uzf_0_wcold": {
+          "count": 500000,
+          "rms": 0.0,
+          "maximum": 0.0
+        }
+      },
+      "before": {
+        "identity": {
+          "dw": "c100d7742a177893ebecf2691f7f16d75951d8a9+patch.527fa7275733f3faeebebdf5ee078a9e69bcf4ed4a0e98cfee74f38c91f1347b",
+          "setup_sha256": "8199c6132723cd2ffab268479b4a85564eb8aebcfac6f12e0aedf8be612fc96c",
+          "mode": "jrel",
+          "engine": "dw-vulkan",
+          "checkpoint_interval": 4,
+          "worker": "b373cebf9c1a92a6ddc7aaa02e036c5def3d6a032891596aa989f51bb9cf6ff6",
+          "frame": "columns",
+          "profiling": false
+        },
+        "timing": {
+          "prepared_seconds": 23.65054651396349,
+          "checkpoint_interval": 4,
+          "solve_seconds": 2.072354125,
+          "backend": "direct_vulkan",
+          "convergence_mode": "jrel",
+          "requested_relative_tolerance": null,
+          "steps": 5,
+          "physical_model_id": "sha256-v1:00258f8da5aaec194a0d9b0c53d1ff12231229c29d09cfd4ca9b2654b693f151",
+          "numerical_seconds": 12.101628581996032,
+          "checkpoint_bytes": 156010784,
+          "peak_rss_kib": 2300448
+        },
+        "head_sha256": "1155f70fa3b6be32e224998577a9b1ab925949086b527b714dbd05c85ffa556c",
+        "cooling_s": 0.0,
+        "package_throttle_delta": 1126,
+        "work": {
+          "outer_iterations": 10,
+          "krylov_iterations": 20,
+          "krylov_restarts": 0,
+          "numerical_solution_seconds": 12.101628581996032,
+          "solve_seconds": 2.072354125,
+          "numerical_setup_seconds": 6.394012196957161,
+          "solution_retrieval_seconds": 3.6352622600388713,
+          "production_acceptance_seconds": 1.2110965279280208,
+          "independent_acceptance_seconds": 0,
+          "worker_send_seconds": 1.7150754919275641,
+          "worker_topology_s": 1.458361992,
+          "worker_pipelines_s": 0.315098145,
+          "worker_record_s": 0.009966578,
+          "worker_setup_s": 2.185072815,
+          "dispatches": 2820,
+          "worker_submissions": 40,
+          "worker_gpu_ns": 2063557856,
+          "worker_wait_ns": 2069474288,
+          "worker_submit_ns": 2440533,
+          "worker_encode_ns": 0,
+          "worker_downloads": 35,
+          "worker_input_bytes": 882803212,
+          "worker_expanded_bytes": 1909801520,
+          "worker_period_rebinds": 3,
+          "worker_device_seed_bytes": 304000000,
+          "bulk_upload_bytes": 1632829352,
+          "bulk_download_bytes": 968400600,
+          "bulk_upload_seconds": 0.312927247,
+          "bulk_download_seconds": 0.704921088,
+          "solver_report_bytes": 5600,
+          "sparse_recovery_solves": 0,
+          "hierarchy_graph_replays": 0,
+          "physical_rms_p50_p95_max": [
+            0.0001521494099643373,
+            0.00017303209911679463,
+            0.00017506679325147837
+          ],
+          "relative_cell_imbalance_p50_p95_max": [
+            1.0491555347928807e-05,
+            1.2237467745198837e-05,
+            1.2495197522048405e-05
+          ],
+          "head_residual_rms_p50_p95_max": [
+            2.857406988707462e-07,
+            5.319426414822715e-07,
+            5.399692340281982e-07
+          ]
+        },
+        "rejected_rebinds": {}
+      },
+      "after": {
+        "identity": {
+          "dw": "b80b811d93a29fcf29ca50ac6d83534ffd85c975+patch.923c31b24d8ba978ed5dcebd23776a952b9bfd13fc19d3656409d542e44854b0",
+          "setup_sha256": "8199c6132723cd2ffab268479b4a85564eb8aebcfac6f12e0aedf8be612fc96c",
+          "mode": "jrel",
+          "engine": "dw-vulkan",
+          "checkpoint_interval": 4,
+          "worker": "ee2c388f16dff2ff7112c90b9be9d0addbef873665f2a4b7ea3be97947be9e14",
+          "frame": "auto",
+          "wave_reply": "auto",
+          "profiling": false
+        },
+        "timing": {
+          "prepared_seconds": 20.252895531011745,
+          "checkpoint_interval": 4,
+          "solve_seconds": 2.0658741860000003,
+          "backend": "direct_vulkan",
+          "convergence_mode": "jrel",
+          "requested_relative_tolerance": null,
+          "steps": 5,
+          "physical_model_id": "sha256-v1:00258f8da5aaec194a0d9b0c53d1ff12231229c29d09cfd4ca9b2654b693f151",
+          "numerical_seconds": 9.32934926701781,
+          "checkpoint_bytes": 156010784,
+          "peak_rss_kib": 2282604
+        },
+        "head_sha256": "1155f70fa3b6be32e224998577a9b1ab925949086b527b714dbd05c85ffa556c",
+        "cooling_s": 0.0,
+        "package_throttle_delta": 797,
+        "work": {
+          "outer_iterations": 10,
+          "krylov_iterations": 20,
+          "krylov_restarts": 0,
+          "numerical_solution_seconds": 9.32934926701781,
+          "solve_seconds": 2.0658741860000003,
+          "numerical_setup_seconds": 4.975771495032227,
+          "solution_retrieval_seconds": 2.2877035859855823,
+          "production_acceptance_seconds": 1.101720989041496,
+          "independent_acceptance_seconds": 0,
+          "worker_send_seconds": 1.9305577109917067,
+          "worker_topology_s": 1.756807039,
+          "worker_pipelines_s": 0.32010393,
+          "worker_record_s": 0.010005953,
+          "worker_setup_s": 2.4563162160000003,
+          "dispatches": 2820,
+          "worker_submissions": 40,
+          "worker_gpu_ns": 2053879776,
+          "worker_wait_ns": 2062929911,
+          "worker_submit_ns": 2549767,
+          "worker_encode_ns": 0,
+          "worker_downloads": 35,
+          "worker_input_bytes": 882803212,
+          "worker_expanded_bytes": 1909801520,
+          "worker_period_rebinds": 3,
+          "worker_device_seed_bytes": 304000000,
+          "bulk_upload_bytes": 1632829352,
+          "bulk_download_bytes": 968400600,
+          "bulk_upload_seconds": 0.306682846,
+          "bulk_download_seconds": 0.681661528,
+          "solver_report_bytes": 5600,
+          "sparse_recovery_solves": 0,
+          "hierarchy_graph_replays": 0,
+          "physical_rms_p50_p95_max": [
+            0.0001521494099643373,
+            0.00017303209911679463,
+            0.00017506679325147837
+          ],
+          "relative_cell_imbalance_p50_p95_max": [
+            1.0491555347928807e-05,
+            1.2237467745198837e-05,
+            1.2495197522048405e-05
+          ],
+          "head_residual_rms_p50_p95_max": [
+            2.857406988707462e-07,
+            5.319426414822715e-07,
+            5.399692340281982e-07
+          ]
+        },
+        "rejected_rebinds": {}
+      }
+    },
+    "metrics": {
+      "revision": {
+        "dw": "b80b811d93a29fcf29ca50ac6d83534ffd85c975+patch.923c31b24d8ba978ed5dcebd23776a952b9bfd13fc19d3656409d542e44854b0",
+        "gpu": "94dcfedc27f9e3799cf3c6ac98008ff637975757+patch.e6cbd9738ece80e9975edcafcd2e6676d5aea62432710c73e036294380d6a9b7",
+        "bench": "d0ccf26ba7361c216ffcb99a7e34fa0b7c03f2ba",
+        "rust_extension": "bf2f73c3629e2058b2db329ada4da0e9bc980dcaa10bfc16e99ea178f8622b5c",
+        "worker": "ee2c388f16dff2ff7112c90b9be9d0addbef873665f2a4b7ea3be97947be9e14"
+      },
+      "peak_rss_mib": 2699.71,
+      "gpu_name": "NVIDIA GeForce GTX 1050",
+      "minimum": {
+        "cpu_c": 83.0,
+        "thermal_limit": 0,
+        "board_mib": 472,
+        "free_vram_mib": 1669,
+        "gpu_c": 80,
+        "available_mib": 9124,
+        "disk_mib": 15687,
+        "gpu_mhz": 696
+      },
+      "maximum": {
+        "cpu_c": 99.0,
+        "thermal_limit": 0,
+        "board_mib": 2426,
+        "free_vram_mib": 3623,
+        "gpu_c": 86,
+        "available_mib": 11328,
+        "disk_mib": 16469,
+        "gpu_mhz": 1670
+      },
+      "process_s": 21.07474725303473,
+      "audit_s": 18.02986339200288,
+      "package_throttle_delta": 797,
+      "ledger": {
+        "steps": 5,
+        "path": {
+          "line_steps": 0,
+          "point_steps": 5,
+          "unknown_smoothing_steps": 0,
+          "layouts": {
+            "packed": 5
+          },
+          "methods": {
+            "fgmres": 5
+          },
+          "cycles": {
+            "v": 5
+          }
+        },
+        "steady_rates": {},
+        "transient_volumes": {
+          "CHD": 0.0,
+          "GHB": 1958564.022242704,
+          "DRN": 0.0,
+          "RIV": 0.0,
+          "STO": -45670160.80109324,
+          "RCH": 0.0,
+          "WEL": 0.0,
+          "applied": 40625000.0,
+          "rejected_and_seepage": 0.0,
+          "soil_et": 0.0,
+          "gw_et": 0.0,
+          "soil_storage": 3047197.059596218,
+          "lak_precip": 105000.0,
+          "lak_evap": 0.0,
+          "lak_withr": 0.0,
+          "lak_ext_outlet": 0.0,
+          "lak_chterm": 0.0,
+          "lak_qsto": -64974.72928557033,
+          "lake_inflow": 0.0,
+          "groundwater_CHD_in": 0.0,
+          "groundwater_GHB_in": 2157983.444457628,
+          "groundwater_DRN_in": 0.0,
+          "groundwater_RIV_in": 0.0,
+          "groundwater_STO_in": 0.0,
+          "groundwater_LAK_in": 40025.27071435724,
+          "groundwater_UZF_in": 43672196.523527786,
+          "groundwater_RCH_in": 0.0,
+          "groundwater_WEL_in": 0.0,
+          "groundwater_CHD_out": 0.0,
+          "groundwater_GHB_out": 199419.42221492346,
+          "groundwater_DRN_out": 0.0,
+          "groundwater_RIV_out": 0.0,
+          "groundwater_STO_out": 45670160.80109324,
+          "groundwater_LAK_out": 0.0,
+          "groundwater_UZF_out": 0.0,
+          "groundwater_RCH_out": 0.0,
+          "groundwater_WEL_out": 0.0,
+          "residual_gwf": 625.01539160826,
+          "residual_uzf": 0.5360684310810434,
+          "residual_lak": 7.243767565038676e-08,
+          "residual_system": 625.5514601143715,
+          "residual_cancellation": 2.5928683397877546e-09
+        },
+        "absolute_rate_p50_p95_max": {
+          "gwf": [
+            75.51094337032373,
+            102.27656391011878,
+            106.93109237590397
+          ],
+          "uzf": [
+            0.014727241359651089,
+            0.1636769602075219,
+            0.16776424180716276
+          ],
+          "lak": [
+            3.556397132342681e-08,
+            5.401543603511527e-08,
+            5.860056262463331e-08
+          ],
+          "system": [
+            75.51094344511512,
+            102.44024091420924,
+            107.0988566763117
+          ],
+          "cancellation": [
+            9.094947017729282e-13,
+            7.454218575730918e-10,
+            9.313225746154785e-10
+          ],
+          "local_uzf": [
+            2.9454557903818568e-08,
+            3.27353937379371e-07,
+            3.355284867723185e-07
+          ],
+          "local_lak": [
+            3.562308847904205e-08,
+            5.40305336471647e-08,
+            5.862693797098473e-08
+          ]
+        }
+      }
+    }
+  }
+}

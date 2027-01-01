@@ -1222,3 +1222,32 @@ fresh session initialized from a compact snapshot.
 
 The five-step replay checked all 33 available head, budget, package and
 checkpoint fields at both sizes. The maximum change was zero.
+
+### Reusing the contact lists
+
+For compatible replacements on J through M schedules the worker checks
+the new record positions and free rows against the first installed
+period. It keeps the existing device lists and no longer copies the
+host grid indices or constructs a second set of contact lists. Values
+such as conductance still pass through the ordinary schedule decoder.
+The release test changes both periods to the same incorrect mapping,
+checks rejection and retrieves the preceding accepted field before a
+valid rebind.
+
+[GTX 1050 replay](contact-reuse-gtx1050.json) used five jrel steps,
+checkpoint interval four, production transfers and all outputs.
+Times below are seconds on the locked hydrology build.
+
+| Cells | Setup | Loop | Retrieval | Numerical | Prepared | Peak process MiB | Peak board MiB |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100k | 0.624 | 0.459 | 0.277 | 1.360 | 2.651 | 477 | 686 |
+| 1M | 4.976 | 2.066 | 2.288 | 9.329 | 20.253 | 2700 | 2426 |
+
+The preceding 100k worker with the same client took 1.460 numerical and
+2.755 prepared. The 1M comparator took 12.102 and 23.651 with an older
+client. The latter includes intervening changes to checkpoint and import
+costs. CPU thermal events affected all runs. Neither new run required
+a GPU cooling pause. Both comparisons gave zero maximum change across
+33 head, exchange, storage and checkpoint fields. The host still sends
+53.3 MB and 882.8 MB respectively. The linked lists stay on device
+across rebinds even though forcing and restart data can change.

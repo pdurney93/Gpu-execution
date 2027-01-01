@@ -298,15 +298,59 @@ fn index(value: f64, bound: usize) -> Result<usize> {
     Ok(value as usize)
 }
 
-pub fn bind(s: &mut Schedule, n: usize, indices: &mut Vec<i32>, doubles: &mut usize) -> Result<()> {
-    let base = indices.len() + s.reaches;
-    i32::try_from(base + n)?;
-    indices.resize(base + n, -1);
-    let mut reference = None;
+fn records(s: &Schedule, step: usize) -> &[[f64; 10]] {
+    let start = s.steps[step].prescribed as usize + s.fixed - s.upload;
+    s.forcing[start..start + s.reaches * 10].as_chunks::<10>().0
+}
+
+// Every contact contributes its record number and its free-row destination
+// to the device linked lists. Forcing, thresholds and conductance can vary.
+fn contacts(s: &Schedule, data: &[[f64; 10]]) -> impl Iterator<Item = usize> {
+    let end = if s.lakes == 0 {
+        0
+    } else {
+        data[2 * s.lakes - 2][1] as usize
+    };
+    let header = if s.lakes == 0 { 0 } else { data[1][9] as usize };
+    let stream = if s.lakes == 0 || header > 0 {
+        header + 1 + data[header][1] as usize
+    } else {
+        end
+    };
+    let channels = if s.lakes == 0 || header > 0 {
+        data[header][0] as usize
+    } else {
+        0
+    };
+
+    let first_soil = s.soil_start + 1;
+    (2 * s.lakes..end)
+        .chain(stream..stream + channels)
+        .chain((first_soil..first_soil + 4 * s.soils).step_by(4))
+}
+
+fn check_contacts(s: &Schedule, step: usize, reference: &Schedule) -> Result<()> {
+    let expected = records(reference, 0);
+    let current = records(s, step);
+    let mut old = contacts(reference, expected);
+    for k in contacts(s, current) {
+        if old.next() != Some(k) || expected[k][0] != current[k][0] {
+            return Err("lake contact mapping changed, build a new plan".into());
+        }
+    }
+    if old.next().is_some() {
+        return Err("lake contact mapping changed, build a new plan".into());
+    }
+    Ok(())
+}
+
+fn layout(s: &mut Schedule, doubles: &mut usize) -> Result<()> {
     let mut history = None;
-    for step in &s.steps {
-        let start = step.prescribed as usize + s.fixed - s.upload;
-        let records = s.forcing[start..start + s.reaches * 10].as_chunks::<10>().0;
+    for step in 0..s.steps.len() {
+        if step != 0 {
+            check_contacts(s, step, s)?;
+        }
+        let records = records(s, step);
         if s.soils > 0 {
             let start = s.soil_start;
             let capacity = records[start][1] as usize;
@@ -336,45 +380,30 @@ pub fn bind(s: &mut Schedule, n: usize, indices: &mut Vec<i32>, doubles: &mut us
                 }
             }
         }
-        let end = if s.lakes == 0 {
-            0
-        } else {
-            records[2 * s.lakes - 2][1] as usize
-        };
-        let header = if s.lakes == 0 {
-            0
-        } else {
-            records[1][9] as usize
-        };
-        let stream = if s.lakes == 0 || header > 0 {
-            header + 1 + records[header][1] as usize
-        } else {
-            end
-        };
-        let channels = if s.lakes == 0 || header > 0 {
-            records[header][0] as usize
-        } else {
-            0
-        };
-        let rows: Vec<_> = (2 * s.lakes..end)
-            .chain(stream..stream + channels)
-            .chain((0..s.soils).map(|i| s.soil_start + 1 + 4 * i))
-            .map(|k| (k, records[k][0] as i32))
-            .collect();
-        if let Some(first) = &reference {
-            if &rows != first {
-                return Err("lake contact mapping changed".into());
-            }
-        } else {
-            for &(k, row) in &rows {
-                if row >= 0 {
-                    let r = base + row as usize;
-                    indices[base - 1 - k] = indices[r];
-                    indices[r] = k as i32;
-                }
-            }
-            reference = Some(rows);
+    }
+    Ok(())
+}
+
+pub fn bind(s: &mut Schedule, n: usize, indices: &mut Vec<i32>, doubles: &mut usize) -> Result<()> {
+    layout(s, doubles)?;
+    let base = indices.len() + s.reaches;
+    i32::try_from(base + n)?;
+    indices.resize(base + n, -1);
+    let data = records(s, 0);
+    for k in contacts(s, data) {
+        let row = data[k][0] as i32;
+        if row >= 0 {
+            let r = base + row as usize;
+            indices[base - 1 - k] = indices[r];
+            indices[r] = k as i32;
         }
     }
     Ok(())
+}
+
+/// Validate each new period against the installed contact order. No part of
+/// the previous grid, stored trajectory or index buffer changes on failure.
+pub fn rebind(s: &mut Schedule, old: &Schedule, doubles: &mut usize) -> Result<()> {
+    layout(s, doubles)?;
+    check_contacts(s, 0, old)
 }

@@ -236,14 +236,10 @@ impl Plan {
         let mut fine = m.levels[0];
         let scale = 2 * n + old.fixed + 1;
         let mut doubles = grid.doubles;
-        // Only lake and UZF binding appends to the spatial indices. Keep
-        // the existing buffer untouched until all new indices are verified.
+        // Supported period frames have no standalone SFR network. The
+        // lake, mixed-channel and UZF lists are already installed.
         let lakes = matches!(grid.version, b'J' | b'K' | b'L' | b'M');
-        let mut indices = if lakes {
-            m.indices[..grid.indices].to_vec()
-        } else {
-            Vec::new()
-        };
+        let mut indices = Vec::new();
         let mut schedule = Schedule::read(
             &mut frame,
             (&mut fine, &mut indices),
@@ -255,12 +251,12 @@ impl Plan {
         )?;
         schedule.check_grounding(n, &grid.unrestrained)?;
         if lakes {
-            crate::lakes::bind(&mut schedule, n, &mut indices, &mut doubles)?;
+            crate::lakes::rebind(&mut schedule, old, &mut doubles)?;
         }
         if frame.remaining()? != 0
             || fine != m.levels[0]
             || doubles != m.doubles
-            || (lakes && indices != m.indices)
+            || !indices.is_empty()
             || !same_series(Some(old), Some(&schedule))
         {
             return Err("period layout changed, build a new plan".into());

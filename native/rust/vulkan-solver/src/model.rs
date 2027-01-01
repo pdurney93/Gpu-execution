@@ -35,7 +35,6 @@ pub type Params = [i32; 32];
 pub(super) struct PeriodGrid {
     pub version: u8,
     pub doubles: usize,
-    pub indices: usize,
     pub unrestrained: Vec<Vec<usize>>,
 }
 
@@ -714,7 +713,6 @@ impl Model {
                 Some(PeriodGrid {
                     version: header[7],
                     doubles: grid_doubles,
-                    indices: indices.len(),
                     unrestrained,
                 })
             } else {
