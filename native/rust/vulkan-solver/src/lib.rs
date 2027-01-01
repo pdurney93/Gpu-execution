@@ -1311,11 +1311,15 @@ impl Plan {
                 _ => return Err("forward controls require a groundwater solve without IMS or prescribed-stage controls".into()),
             };
             let graph = Graph::record(&e, &model, stage, closure, routed)?;
+            let shared_ghb = match &model.schedule {
+                Some(schedule) => schedule.steps[0].shared_ghb_bits != 0,
+                None => false,
+            };
             let record = now.elapsed().as_secs_f64();
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match routed {
                     Some(flow) => {
                         let [head, relative, absolute, local, steady] = flow.closure;

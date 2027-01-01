@@ -924,3 +924,34 @@ the largest difference in live wave depths was below 8.5e-11 m.
 Times exclude translation. The rolling run reached 94 °C with eight thermal
 slowdown samples. Bulk volumes are worker protocol payloads. See
 DarcyWarp dev benchmark_results/mf6_surface for the comparison with MF6.
+
+### Production prescribed-stage recognition
+
+The shared forward schedule now scans the reach iteration limits at bind
+time. A zero limit means the reach needs no depth solve. Only schedules
+with fixed depths throughout, one permanently connected groundwater
+component and no prescribed groundwater heads qualify for the existing
+component GHB restraint. The device uses the mean GHB conductance as a
+lower bound on mean external restraint. Local flow, head, global and
+roundoff checks remain active. Rebinding a different restraint changes
+the recorded push constants and requires a new plan. An explicit
+prescribed-stage request still rejects a routed reach.
+
+On the GTX 1050, the same seven-step Hāwea input frame gave 6 Newton
+and 28 Krylov iterations on the first transient step with either restart
+24 or 40 before the fix. After five Newton steps 43 local checks still
+failed because the component restraint was absent. Restoring it under
+jrel gave 5 Newton and 22 Krylov iterations at restart 24. The two runs
+used the same linear residual targets. The previous fixed-stage replay
+also gave 5 and 22. The initial steady step took 14 and 199 throughout.
+
+The full 1,807-step production baseline on DarcyWarp dev c58f2e9 matched
+the archived Hāwea repeat at every step, including all 7,518 Newton and
+34,428 Krylov iterations, the FP64 active head history, reach exchange
+and package rates. Loop time fell from 50.594 to 38.842 s, numerical
+time from 62.967 to 53.550 s and prepared child wall time from 89.239
+to 85.409 s. These individual observations exclude translation and the
+independent audit. Use GroundwaterBenchmarks `gwbench.rerun --primary
+--engines dw-vulkan` and `gwbench.hawea_regression` for the paired check.
+Exercise the worker with `platform/test_finite_volume.py -k
+'prescribed_stage or forward_'` using the locked hydrology release build.

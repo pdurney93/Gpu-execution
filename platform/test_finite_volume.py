@@ -859,6 +859,39 @@ class ClientTest(unittest.TestCase):
             self.assertTrue(result["physical_accepted"])
             self.assertAlmostEqual(plan.field(0)[0], 8.5)
 
+    def test_forward_prescribed_restraint(self):
+        """Detect fixed stages across the schedule independently of the solver profile."""
+        import numpy as np
+
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        x = state.copy()
+        x[:, :, -1] = 0
+        steady = dict(source=[1., 0.], transfer=[2., 0.], ambient=[8., 0.], prescribed=[],
+                      channels=[(0, 1, 1., 1., .5, 1., 1., 0., 0., 0.)])
+        transient = dict(steady, transient=True, storage=[.05, .05])
+        fields = dict(state=state, initial=[8., 8.], faces=(x, state*0, state*0),
+                      mobility=([0., 0.], [-1., -1.]), periods=[steady, transient])
+        limits = (6.e-5, 2.e-5, .004, .004, .0003, .01, 80, 400)
+        with Session(binary, fields, 24, routed_flow=limits) as plan:
+            self.assertTrue(plan.settings["shared_ghb_restraint"])
+            self.assertEqual(plan.settings["routed_flow"], list(limits))
+            for row in plan.run():
+                self.assertTrue(row["physical_accepted"])
+            heads = plan.trajectory()["heads"].copy()
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_array_equal(plan.trajectory()["heads"], heads)
+            # A later routed reach changes the recorded component bound.
+            transient["channels"] = [(0, 1, 1., 1., .5, 1., 1., 0., 1.e-8, 100.)]
+            with self.assertRaisesRegex(RuntimeError, "layout"):
+                plan.rebind(fields)
+        with Session(binary, fields, 24, routed_flow=limits) as plan:
+            self.assertFalse(plan.settings["shared_ghb_restraint"])
+            self.assertTrue(all(row["physical_accepted"] for row in plan.run()))
+        with self.assertRaisesRegex(RuntimeError, "fixed stages"):
+            Session(binary, fields, 24, prescribed_stage=True)
+
     def test_forward_controls_without_streams(self):
         """Read the true forcing from both steady and transient Arnoldi steps."""
         import numpy as np

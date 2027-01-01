@@ -201,6 +201,10 @@ pub fn bind(
     i32::try_from(slots + n)?;
     indices.resize(slots + n, -1);
     let fixed_profile = std::env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1");
+    // A prescribed stage is a property of the entire bound schedule.
+    // Validate explicit legacy requests, but also recognize the same
+    // fixed depth records under the common forward controls.
+    let mut fixed_stages = fixed_profile || std::env::var_os("DW_VK_ROUTED_FLOW").is_some();
     let mut anchored = vec![true; n];
     for (step, record) in schedule.steps.iter().enumerate() {
         // A shared address is a bit-identical plane in this schedule.
@@ -213,8 +217,11 @@ pub fn bind(
         let streams = record.prescribed as usize + schedule.fixed - schedule.upload;
         let mut group = 0;
         for k in 0..schedule.reaches {
-            if fixed_profile && schedule.forcing[streams + WIDTH * k + 9] != 0. {
-                return Err("prescribed-stage profile requires fixed stages throughout".into());
+            if schedule.forcing[streams + WIDTH * k + 9] != 0. {
+                if fixed_profile {
+                    return Err("prescribed-stage profile requires fixed stages throughout".into());
+                }
+                fixed_stages = false;
             }
             let r = schedule.forcing[streams + WIDTH * k] as usize;
             if schedule.forcing[streams + WIDTH * k + 1] != 0. {
@@ -300,7 +307,7 @@ pub fn bind(
     // faces close. With no prescribed heads, the GHB share alone is a
     // lower bound on the mean restraint from GHB, storage and packages.
     // The application independently checks the full instantaneous mean.
-    if fixed_profile && components == 1 && schedule.fixed == 0 {
+    if fixed_stages && components == 1 && schedule.fixed == 0 {
         let mut previous = None;
         for step in &mut schedule.steps {
             if let Some((address, bits)) = previous {
