@@ -133,7 +133,8 @@ void main() {
     if(i>=p.n || s[14]==0.0LF) return;
     int r=indices[p.colour+i];
     double mean=weight(int(weight(i,2)),5);
-    double allowance=(mean<0.0LF ? d[p.anchor+i] : mean*1.e-8LF)+d[p.w+r];
+    double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-8LF;
+    double allowance=(mean<0.0LF ? d[p.anchor+i] : mean*headLimit)+d[p.w+r];
     if(abs(d[p.rhs+r])>allowance || !finite64(allowance)) atomicAdd(control[1],1u);
 #endif
 #elif defined(CONFIRM_PLANE)

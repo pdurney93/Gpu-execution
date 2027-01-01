@@ -315,7 +315,7 @@ void main() {
     if(lane==0) {
         s[26]=s[18];
         beta=sqrt(l2);
-        target=1.e-6LF*beta;
+        target=packDouble2x32(uvec2(p.bc,p.ac))*beta;
         estimate=target;
         iterations=0.0LF;
         if(!finite64(beta) || beta<=0.0LF || control[0]!=0u) s[0]=9.0LF;
@@ -522,7 +522,9 @@ void main() {
         // Only the unshared derivative can amplify local head rounding.
         double loss=2.220446049250313e-16LF*abs(h)*abs(anchor);
 #if DIRECTED
-        double local=max(1.e-12LF,through*1.e-10LF)+loss+roundoff;
+        double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : 1.e-10LF;
+        double localLimit=p.parent==2 ? packDouble2x32(uvec2(p.kids,p.nc)) : 1.e-12LF;
+        double local=max(localLimit,through*relative)+loss+roundoff;
         if((diag==0.0LF && flow!=0.0LF) || abs(flow)>local || !finite64(local)) failed=1.0LF;
 #else
         double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : (p.parent!=0 ? 2.e-6LF : 1.e-11LF);
@@ -576,16 +578,16 @@ void main() {
 #endif
     if (lane==0) {
         beta=sqrt(l2);
+        // The same plan controls apply with or without channel records.
 #if STREAMS
-        // Prescribed-stage FGMRES uses the plan's relative target.
-        // Routed SFR keeps its tighter transient forcing.
-        double forcing=p.parent!=0 ? packDouble2x32(uvec2(p.kids,p.nc))
-                                    : (s[20]==0.0LF ? 1.e-5LF : 1.e-8LF);
-        if(p.parent==2 && s[20]==0.0LF) forcing=packDouble2x32(uvec2(p.b,p.dis));
-        target=max(forcing*beta,tiny);
+        double forcing=s[20]==0.0LF ? 1.e-5LF : 1.e-8LF;
+        if(p.parent==1) forcing=packDouble2x32(uvec2(p.kids,p.nc));
 #else
-        target=max(0.01LF*beta,tiny);
+        double forcing=0.01LF;
 #endif
+        if(p.parent==2) forcing=s[20]==0.0LF ? packDouble2x32(uvec2(p.b,p.dis))
+                                           : packDouble2x32(uvec2(p.kids,p.nc));
+        target=max(forcing*beta,tiny);
         estimate=target;
         iterations=0.0LF;
         if (p.option!=0) alpha*=0.5LF; // next trial only
@@ -599,15 +601,18 @@ void main() {
         s[27]=p.option==0?1.0LF:0.0LF;
         control[1]=0u;
         control[2]=0u;
-        bool done=failed==0.0LF && s[10]<=1.e-8LF && (s[9]<=1.e-12LF || s[11]<=1.e-10LF);
+        double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : 1.e-10LF;
+        double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-8LF;
+        double rmsLimit=p.parent==2 ? packDouble2x32(uvec2(p.inv,p.restart)) : 1.e-12LF;
+        bool done=failed==0.0LF && s[10]<=headLimit && (s[9]<=rmsLimit || s[11]<=relative);
         // Require the final unshifted polish as in dw-core. No physical
         // quantity, boundary flux or trial merit ever contains the shift.
         // Before scaled_rhs, the estimate slot records whether a
         // candidate for a polishing step still passes the physical gates.
         estimate=done?1.0LF:0.0LF;
-        s[14]=done && (large==0.0LF || (s[26]==0.0LF && s[11]<=9.e-11LF)) ? 1.0LF : 0.0LF;
-        double ratio=s[9]/max(s[25],1.e-12LF);
-        s[18]=!done && ratio>1.e-10LF && s[11]>1.e-10LF ? s[22]*min(ratio,1.0LF) : 0.0LF;
+        s[14]=done && (large==0.0LF || (s[26]==0.0LF && s[11]<=0.9LF*relative)) ? 1.0LF : 0.0LF;
+        double ratio=s[9]/max(s[25],rmsLimit);
+        s[18]=!done && ratio>relative && s[11]>relative ? s[22]*min(ratio,1.0LF) : 0.0LF;
 #else
         double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : (p.parent!=0 ? 2.e-6LF : 1.e-11LF);
         double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-6LF;

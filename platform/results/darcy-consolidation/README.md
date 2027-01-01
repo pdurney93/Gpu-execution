@@ -884,3 +884,20 @@ The locked release hydrology build passed four Rust control tests and
 The tests exercise replay, rebind and an inner budget shorter than the
 restart. The DarcyWarp client also exercised seven native surface restart
 and routing cases on this GPU.
+
+### Groundwater settings without stream records
+
+The same eight values in `Session(routed_flow=...)` now cover steady
+and transient groundwater plans without streams and the directed drain
+plane. The client owns profile selection. The directed plane applies the
+supplied forcing after scaling and uses the requested head limit in its
+independent component check. Explicit IMS and derivative plans still
+use their respective stopping rules.
+
+On GTX 1050 the locked release hydrology build passed 16 tests and four
+subtests with `python -m pytest platform/test_finite_volume.py -k
+'forward_controls or routed or directed or prescribed_stage or lake or uzf'`.
+The new tests measure target divided by initial residual on steady and
+transient solves and after installing the directed diagonal. The
+stream-free tests request 0.0003 steady and 0.01 transient. This is a
+correctness check. Full application timings are on DarcyWarp dev.

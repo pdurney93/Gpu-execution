@@ -836,6 +836,42 @@ class ClientTest(unittest.TestCase):
             self.assertTrue(result["physical_accepted"])
             self.assertAlmostEqual(plan.field(0)[0], 8.5)
 
+    def test_forward_controls_without_streams(self):
+        """Read the true forcing from both steady and transient Arnoldi steps."""
+        import numpy as np
+
+        state = np.ones((1, 1, 12), dtype=np.uint8)
+        x = state.copy()
+        x[:, :, -1] = 0
+        ones = np.ones(state.size)
+        steady = dict(source=ones, transfer=ones, ambient=8.*ones, prescribed=[])
+        transient = dict(steady, source=3.*ones, transient=True, storage=ones)
+        fields = dict(state=state, initial=8.*ones, faces=(x, state*0, state*0),
+                      periods=[steady, transient])
+        controls = (6.e-5, 2.e-5, .004, .004, .0003, .01, 80, 400)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8, routed_flow=controls) as plan:
+            for row, forcing in zip(plan.run(), controls[4:6], strict=True):
+                first = row["linear"][0]
+                self.assertAlmostEqual(first["target"] / first["residuals"][0], forcing)
+                self.assertTrue(row["physical_accepted"])
+
+    def test_directed_forward_controls(self):
+        import numpy as np
+
+        state = np.array([2, 1, 1, 0, 1]).reshape(1, 5, 1)
+        north = np.array([1., 1., 0., 0., 0.]).reshape(state.shape)
+        step = dict(source=[0., 0., .25], prescribed=[3.], exchanges=[(2, 1., 4., 0., 0.)])
+        fields = dict(state=state, initial=np.full(5, 4.), faces=(state*0, north, state*0),
+                      mobility=([2., 2., 0., 0.], [2., 2., 4., 4.]),
+                      drain=(.08, 1., 50.), periods=[step])
+        controls = (6.e-5, 2.e-5, .004, .004, .0003, .01, 80, 400)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8, routed_flow=controls) as plan:
+            report, = plan.run()
+            self.assertTrue(report["physical_accepted"])
+            self.assertEqual(report["failed_local_rows"], 0)
+            first = report["linear"][0]
+            self.assertAlmostEqual(first["target"] / first["residuals"][0], controls[4])
+
     def test_routed_forward_controls(self):
         """Bounded FGMRES always verifies its true residual, also on rebind."""
         import numpy as np

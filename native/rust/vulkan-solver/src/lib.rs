@@ -172,7 +172,7 @@ fn physical_limits(raw: &str) -> Result<[f64; 5]> {
     Ok(values)
 }
 
-/// Physical and linear limits for a routed forward solve. No channel
+/// Physical and linear limits for a groundwater forward solve. No channel
 /// statuses or hydraulic inputs are inferred from numerical controls.
 #[derive(Clone, Copy, Debug)]
 struct FlowControls {
@@ -451,12 +451,17 @@ impl Graph {
             cmd.launch("assemble_plane", p, p[11]);
         }
     }
-    unsafe fn directed_factors(e: &Engine, m: &Model) -> Result<Replay> {
+    unsafe fn directed_factors(e: &Engine, m: &Model, forcing: f64) -> Result<Replay> {
         let mut cmd = e.record()?;
         let f = m.levels[0];
         Self::plane_hierarchy(&mut cmd, m);
         cmd.launch("scaled_rhs", f, f[0]);
-        cmd.launch("scaled_norm", f, 256);
+        // Scale after installing the directed diagonal. This reduction
+        // only reads the partial sums and the requested steady forcing.
+        let mut norm = f;
+        norm[13] = forcing.to_bits() as i32;
+        norm[14] = (forcing.to_bits() >> 32) as i32;
+        cmd.launch("scaled_norm", norm, 256);
         cmd.finish(true)
     }
     unsafe fn lake_balance(cmd: &mut Commands<'_>, schedule: &schedule::Schedule, mut p: Params) {
@@ -535,7 +540,7 @@ impl Graph {
         let refresh = m.schedule.is_some() && f[27] != 0;
         // The point V-cycle keeps saturated faces, but active soil,
         // stream and drain anchors must follow the current Newton state.
-        let refresh_diagonal = refresh || routed.is_some();
+        let refresh_diagonal = refresh || (routed.is_some() && !m.directed() && reaches > 0);
         let mut save = Vec::new();
         let count = m
             .schedule
@@ -656,15 +661,20 @@ impl Graph {
             }
             cmd.launch("metrics", metrics, 256);
             if m.directed() {
-                for name in ["roots", "join", "labels", "grounded", "local_plane"] {
+                for name in ["roots", "join", "labels", "grounded"] {
                     cmd.launch(name, p, p[0]);
                 }
+                cmd.launch("local_plane", physical_args, p[0]);
                 cmd.launch("confirm_plane", p, 1);
             }
             physical.push(cmd.finish(true)?);
         }
         let directed = if m.directed() {
-            Some(Self::directed_factors(e, m)?)
+            let steady = match closure {
+                Some(values) => values[4],
+                None => 1e-6,
+            };
+            Some(Self::directed_factors(e, m, steady)?)
         } else {
             None
         };
@@ -889,7 +899,9 @@ unsafe fn solve(
     let mut linear = 0.;
     let mut factor_s = 0.;
     let trace = env::var("DW_VK_TRACE").as_deref() == Ok("1");
-    let (outer, inner, trials) = if model.directed() {
+    let (outer, inner, trials) = if let Some(flow) = g.routed {
+        (flow.outer, flow.inner as usize, if model.directed() { 28 } else { 20 })
+    } else if model.directed() {
         // Only extend work on explicit request. Keep the same forcing,
         // true checks, restart length, line search and stagnation guard.
         let limit = match env::var("DW_VK_PLANE_MAX_LINEAR") {
@@ -901,8 +913,6 @@ unsafe fn solve(
             return Err("plane linear limit must be within 400..4000".into());
         }
         (80, limit, 28)
-    } else if let Some(flow) = g.routed {
-        (flow.outer, flow.inner as usize, 20)
     } else {
         (2000, 2000, 20)
     };
@@ -1290,13 +1300,12 @@ impl Plan {
             };
             let routed = match env::var("DW_VK_ROUTED_FLOW") {
                 Ok(text) if stage.is_none() && Ims::read()?.is_none()
-                    && !model.directed() && model.sensitivity.is_none()
-                    && model.schedule.as_ref().is_some_and(|s| s.reaches > 0) =>
+                    && model.sensitivity.is_none() =>
                 {
                     Some(FlowControls::parse(&text)?)
                 }
                 Err(env::VarError::NotPresent) => None,
-                _ => return Err("routed controls require a forward stream solve without IMS or prescribed-stage controls".into()),
+                _ => return Err("forward controls require a groundwater solve without IMS or prescribed-stage controls".into()),
             };
             let graph = Graph::record(&e, &model, stage, closure, routed)?;
             let record = now.elapsed().as_secs_f64();
