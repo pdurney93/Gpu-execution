@@ -285,7 +285,11 @@ void main() {
 #else
         rate=storage*(h-d[p.h0+i]);
 #endif
-        ghb=d[int(s[19])+dis]*(h-d[int(s[30])+dis]);
+        double change=h-d[int(s[30])+dis];
+#if HEAD_PAIR
+        change+=d[LOW_HEAD+i];
+#endif
+        ghb=d[int(s[19])+dis]*change;
         if(!finite64(rate) || !finite64(ghb)) atomicOr(control[0],1u);
     }
     partialSum(0,max(-rate,0.0LF));
@@ -428,7 +432,7 @@ void main() {
             double other=d[p.head+(j>=0?j:p.n-1-j)];
             precise double diff=h-other;
 #if HEAD_PAIR
-            diff+=d[p.h0+i]-(j>=0?d[p.h0+j]:0.0LF);
+            diff+=d[LOW_HEAD+i]-(j>=0?d[LOW_HEAD+j]:0.0LF);
 #endif
 #if CONVERTIBLE
 #if DIRECTED

@@ -193,6 +193,14 @@ impl Model {
         self.schedule.as_ref().is_some_and(|s| s.directed)
     }
 
+    pub(super) fn low_offset(&self) -> usize {
+        if self.directed() {
+            self.levels[0][19] as usize
+        } else {
+            self.levels[0][18] as usize - 5 * self.rows
+        }
+    }
+
     pub fn load(path: &str, restart: usize, lines: bool) -> Result<Self> {
         Self::decode(std::fs::File::open(path)?, restart, lines)
     }
@@ -331,6 +339,15 @@ impl Model {
             } else {
                 6 * n
             };
+        // The directed plane uses h0 as the low head. Transient routing
+        // needs separate immutable seed, previous and trial low fields.
+        // Leave the four C0 face planes immediately before the high head.
+        let linearized = std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1");
+        let routed_pair =
+            routed && !linearized && std::env::var("DW_VK_HEAD_PAIR").as_deref() == Ok("1");
+        if routed_pair {
+            doubles += (if lines && convertible { 3 } else { 7 }) * n;
+        }
         if lines && convertible {
             // Preserve C0 before the heads. Each trial replaces only the
             // four horizontal fine weights with the current conductances.
@@ -344,7 +361,6 @@ impl Model {
         let mut z_size = restart * n;
         let mut unrestrained = Vec::new();
         let mut levels: Vec<Params> = Vec::new();
-        let linearized = std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1");
         let mut face_owners = if linearized && !routed && !directed && cells <= 2_000_000 {
             vec![[u32::MAX; 4]; n]
         } else {
@@ -644,6 +660,12 @@ impl Model {
             }
             shape = coarse;
         }
+        if routed_pair {
+            input.resize(
+                input.len() + (if lines && convertible { 3 } else { 7 }) * n,
+                0.,
+            );
+        }
         if lines && convertible {
             let base = scale + n;
             input.extend_from_within(base..base + 2 * n);
@@ -759,6 +781,15 @@ impl Model {
         } else {
             sensitivity
         };
+        if routed_pair {
+            let count = schedule.as_ref().unwrap().steps.len();
+            if count > 1 {
+                doubles = doubles
+                    .checked_add(n * count)
+                    .ok_or("low history overflow")?;
+                i32::try_from(doubles)?;
+            }
+        }
         Ok(Self {
             period_grid,
             sensitivity,

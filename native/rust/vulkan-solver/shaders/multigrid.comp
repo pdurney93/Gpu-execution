@@ -153,6 +153,13 @@ void main() {
         // Directed planes are steady. Reuse the old storage head for
         // the optional low part of the iterate and reset it on replay.
         double datum=p.pass==0?previous:d[p.pass+r];
+#if HEAD_PAIR && !DIRECTED
+        // The first seed is in free DIS order. Later accepted heads stay
+        // in the solver permutation, including their low components.
+        double low=p.rhs==0?d[LOW_SEED+r]:d[LOW_HEAD+i];
+        d[LOW_PREVIOUS+i]=low;
+        d[LOW_HEAD+i]=p.pass==0?low:0.0LF;
+#endif
         if(DIRECTED==0 || p.xc==0) d[p.h0+i]=DIRECTED==1 ? 0.0LF : datum;
         d[p.src+i]=d[start+r];
         double storage=d[p.kids+r];

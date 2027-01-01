@@ -355,8 +355,16 @@ impl Engine {
         // Trial commands see the same buffer as FP64. They run after
         // correction, when no Z column is live, even for restart one.
         let head_pair = std::env::var("DW_VK_HEAD_PAIR").as_deref() == Ok("1");
-        if head_pair && !model.directed() {
-            return Err("compensated heads require a steady directed plane".into());
+        if head_pair
+            && !model.directed()
+            && (model.sensitivity.is_some()
+                || !matches!(model.schedule.as_ref(), Some(s)
+                    if s.reaches > 0 && s.lakes == 0 && s.soils == 0))
+        {
+            return Err(
+                "compensated heads require a steady directed plane or forward stream schedule"
+                    .into(),
+            );
         }
         let soils = model.schedule.as_ref().is_some_and(|s| s.soils > 0);
         let backup = if head_pair { 16 } else { 8 };
@@ -465,6 +473,7 @@ impl Engine {
                 "section_route" | "section_slope" if !tables || wave => continue,
                 "section_wave_route" | "section_wave_slope" if !tables || !wave => continue,
                 "wave_route" | "wave_slope" if !wave || tables => continue,
+                "physical" | "stage" | "trial" | "budget" if head_pair && streams => 5,
                 "physical" | "stage" | "metrics" if streams => 3,
                 "physical" | "trial" if head_pair => 4,
                 "roots" | "join" | "labels" | "grounded" | "local_plane" | "confirm_plane"

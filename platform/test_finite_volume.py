@@ -1122,6 +1122,40 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Krylov budget 1 exhausted"):
                 plan.run()
 
+    def test_routed_compensated_boundary_storage_and_restart(self):
+        import numpy as np
+
+        grid = np.ones((2, 1, 6), dtype=np.uint8)
+        x = grid.copy()
+        x[..., -1] = 0
+        z = grid.copy()
+        z[-1] = 0
+        ones = np.ones(grid.size)
+        stage = 340.9093
+        weight = 1.e10
+        control = (1.e-8, 1.e-10, 1.e-12, 1.e-12, 1.e-6, 1.e-6, 80, 400)
+        source = np.linspace(0.5, 1.75, grid.size)
+        step = dict(source=source, transfer=weight*ones, ambient=stage*ones, prescribed=[],
+                    channels=[(0, 1, 339., 1., 0., .5, 10., 0., 0., 0.)])
+        later = dict(step, transient=True, storage=ones*weight, source=2.*ones)
+        fields = dict(state=grid, initial=stage*ones, faces=(x, grid*0, z),
+                      mobility=(0.*ones, -ones), periods=[step, later])
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        with Session(binary, fields, 8, routed_flow=control, lines=True, head_pair=True) as plan:
+            plan.run()
+            both = plan.trajectory()
+            flow = ((both["heads"]-stage)+both["low"])*weight
+            np.testing.assert_allclose(flow[0], source, atol=2.e-10, rtol=0.)
+            np.testing.assert_allclose(flow[1], (source+2.)*0.5, atol=2.e-10, rtol=0.)
+            plan.run()
+            np.testing.assert_array_equal(plan.trajectory()["low"], both["low"])
+        fields.update(initial=both["heads"][0], periods=[later])
+        with Session(binary, fields, 8, routed_flow=control, lines=True, head_pair=True) as plan:
+            plan.initial_low(both["low"][0])
+            plan.run()
+            np.testing.assert_array_equal(plan.field(0), both["heads"][1])
+            np.testing.assert_allclose(plan.low_field(), both["low"][1], atol=1.e-20, rtol=0.)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

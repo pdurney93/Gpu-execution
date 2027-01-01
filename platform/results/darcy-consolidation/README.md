@@ -1087,3 +1087,26 @@ Reproduce with the locked hydrology release worker, the platform
 finite-volume suite, then the GroundwaterBenchmarks campaign groups
 `surface`, `layered` and `scale`. Run DarcyWarp's
 `working_tests/mf6_surface_replay.py` on the two solution directories.
+
+### Routed GHB heads at strict closure
+
+With conductance 1e10 and stage near 340.9 m, a single FP64 head spacing
+represents 0.000568 cubic metres per day. This can exceed a requested
+flow tolerance even when an additional Newton update is physically
+meaningful. Routed forward plans with `head_pair=True` preserve the low
+part of every accepted increment and its previous storage datum. Initial,
+previous and trial fields are distinct. Face differences, GHB discharge,
+storage changes and the per-step budget consume the two terms on device.
+A batch exports the low history in the same free DIS order as its high
+heads. Restarts bind the low seed with `Session.initial_low`. Normal
+single-term plans retain the original allocation and pipeline variants.
+
+The GTX 1050 test `test_routed_compensated_boundary_storage_and_restart`
+uses a two-layer grid with varying source rates. It checks steady GHB
+exchange, a transient change of source with a storage coefficient equal
+to boundary conductance, replay and an independent plan restart. The
+DarcyWarp test `test_routed_roundoff.py` interrupts the first transient
+commit and verifies the final analytical flow of 1.75 after restart
+on native Vulkan, Warp CUDA and Rust. This extension is for groundwater
+with stream routing. Coupled soil and lake plans and stream derivatives
+retain their existing representations.

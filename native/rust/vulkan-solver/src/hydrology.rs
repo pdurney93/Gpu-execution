@@ -106,12 +106,29 @@ impl Plan {
         Ok(data.as_chunks::<3>().0.to_vec())
     }
 
+    /// Set the low storage datum for the first transient step of a batch.
+    pub fn initial_low(&mut self, low: &[f64]) -> Result<()> {
+        if !self.engine.head_pair
+            || self.model.directed()
+            || low.len() != self.model.rows
+            || !low.iter().copied().all(f64::is_finite)
+        {
+            return Err("invalid routed low head".into());
+        }
+        // Keep the seed in free DIS order. The stage shader already
+        // applies the fine-grid permutation when reading LOW_SEED.
+        unsafe {
+            self.engine
+                .write_fields(self.model.low_offset() - 2 * low.len(), low)
+        }
+    }
+
     /// Return the low part of a compensated plane, in free-row order.
     /// Preserve this field separately when testing a boundary switch.
     pub fn low_field(&mut self) -> Result<Vec<f64>> {
         if !self.ready || !self.engine.head_pair {
             return Err("no completed compensated field".into());
         }
-        self.read_ordered(self.model.levels[0][19] as usize)
+        self.read_ordered(self.model.low_offset())
     }
 }

@@ -132,6 +132,20 @@ fn serve(mut plan: Plan) -> Result<()> {
                 .map(|_| Vec::new())
         } else if let Some(length) = command.strip_prefix("replace_shared ") {
             replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
+        } else if command == "initial_low" {
+            let low = read_values::<f64>(&mut input, plan.rows())?;
+            #[cfg(feature = "hydrology")]
+            {
+                match plan.initial_low(&low) {
+                    Ok(()) => Ok(Vec::new()),
+                    Err(error) => Err(error),
+                }
+            }
+            #[cfg(not(feature = "hydrology"))]
+            {
+                drop(low);
+                Err("low storage heads require hydrology".into())
+            }
         } else if command == "replace_faces" {
             let cells = plan.face_rebind_cells();
             if cells == 0 {

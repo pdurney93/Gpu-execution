@@ -14,7 +14,7 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
     double c=d[ghbBase+row];
     double lo=0.0LF;
 #if HEAD_PAIR
-    lo=d[p.h0+indices[p.dis+row]];
+    lo=d[LOW_HEAD+indices[p.dis+row]];
 #endif
     double ghb=c*((h-d[ghbHead+row])+lo);
     Boundary value=Boundary(ghb,0.0LF,0.0LF,0.0LF,c,abs(ghb));
@@ -58,7 +58,7 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
 #if CONVERTIBLE && !DIRECTED
         } else if (d[entry+3]==2.0LF) {
             double width=level-bottom;
-            double t=clamp((h-bottom)/width,0.0LF,1.0LF);
+            double t=clamp(((h-bottom)+lo)/width,0.0LF,1.0LF);
             double q=c*t*t*(3.0LF-2.0LF*t);
             value.drain+=q;
             value.gross+=abs(q);
@@ -143,14 +143,21 @@ dvec2 saturation(int r,double h,double lo) {
 // storage is referenced to the layer bottom. The old state is invariant
 // across every Newton trial, including shortened steps.
 dvec2 storagePair(int r,double h,double old,double elastic,double yieldRate) {
-    if(heightAt(r)<0.0LF) return dvec2(elastic*(h-old),elastic);
-    dvec2 now=saturation(r,h,0.0LF);
-    double before=saturation(r,old,0.0LF).x;
+    double lo=0.0LF, prior=0.0LF;
+#if HEAD_PAIR && !DIRECTED
+    int i=indices[p.dis+r];
+    lo=d[LOW_HEAD+i];
+    prior=d[LOW_PREVIOUS+i];
+#endif
+    double dh=(h-old)+(lo-prior);
+    if(heightAt(r)<0.0LF) return dvec2(elastic*dh,elastic);
+    dvec2 now=saturation(r,h,lo);
+    double before=saturation(r,old,prior).x;
     double change=now.x-before;
     double dz=heightAt(r);
-    double rate=elastic*(now.x*(h-old)+change*(old-bottomAt(r)-0.5LF*dz*(now.x+before)))
+    double rate=elastic*(now.x*dh+change*((old-bottomAt(r))+prior-0.5LF*dz*(now.x+before)))
                 +yieldRate*change;
-    double tangent=elastic*(now.x+now.y*(h-bottomAt(r)-dz*now.x))+yieldRate*now.y;
+    double tangent=elastic*(now.x+now.y*((h-bottomAt(r))+lo-dz*now.x))+yieldRate*now.y;
     return dvec2(rate,tangent);
 }
 
@@ -184,7 +191,7 @@ double linearizeFace(int t,int j,int dir,double h,double other,double diff,doubl
         int donor=centre?t:j;
         double lo=0.0LF;
 #if HEAD_PAIR
-        if(donor>=0) lo=d[p.h0+donor];
+        if(donor>=0) lo=d[LOW_HEAD+donor];
 #endif
         dvec2 pair=saturation(geometryRow(donor),centre?h:other,lo);
         c=full*pair.x;

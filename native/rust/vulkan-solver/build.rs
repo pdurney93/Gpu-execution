@@ -42,10 +42,12 @@ fn main() {
                 for &width in widths {
                     let variants = match name {
                         "differentiate" => &[1][..],
-                        "gradient" | "seed" | "budget" => &[0, 1][..],
-                        "stage" | "metrics" => &[0, 1, 2, 3][..],
-                        "physical" => &[0, 1, 2, 3, 4][..],
-                        "trial" => &[0, 2, 4][..],
+                        "gradient" | "seed" => &[0, 1][..],
+                        "budget" => &[0, 1, 5][..],
+                        "metrics" => &[0, 1, 2, 3][..],
+                        "stage" => &[0, 1, 2, 3, 5][..],
+                        "physical" => &[0, 1, 2, 3, 4, 5][..],
+                        "trial" => &[0, 2, 4, 5][..],
                         "jacobian" | "verify" => &[0, 1, 2, 3][..],
                         "prolong" | "correction" | "relax" | "residual" | "restrict_grid" | "gather" => &[0, 2][..],
                         _ => &[0][..],
@@ -83,8 +85,11 @@ fn compile(out: &std::path::Path, group: &str, name: &str, mode: &str, width: u3
         .arg(format!("-D{}=1", name.to_uppercase()))
         .arg(format!("-DMODE_{}=1", mode.to_uppercase()))
         .arg(format!("-DZ_WIDTH={width}"))
-        .arg(format!("-DSTREAMS={}", u8::from(variant == 3)))
-        .arg(format!("-DHEAD_PAIR={}", u8::from(variant == 4)))
+        .arg(format!("-DSTREAMS={}", u8::from(matches!(variant, 3 | 5))))
+        .arg(format!(
+            "-DHEAD_PAIR={}",
+            u8::from(matches!(variant, 4 | 5))
+        ))
         .arg(format!("-DCONVERTIBLE={}", u8::from(variant != 0)))
         .arg(format!(
             "-DDIRECTED={}",

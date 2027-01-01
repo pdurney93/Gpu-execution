@@ -577,11 +577,19 @@ impl Graph {
                     }
                 }
                 record.bind(&mut p, 0);
+                if e.head_pair && !m.directed() {
+                    p[22] = step as i32;
+                }
                 cmd.launch("stage", p, p[0] + schedule.fixed as i32);
 
                 if count > 1 {
                     let mut archive = e.record()?;
                     archive.save_heads(f, schedule.history + step * m.rows);
+                    if e.head_pair && !m.directed() {
+                        let mut low = f;
+                        low[18] = m.low_offset() as i32;
+                        archive.save_heads(low, m.doubles - (count - step) * m.rows);
+                    }
                     if !m.directed() {
                         archive.launch("budget", f, f[0]);
                         archive.launch("budget_sum", f, 256);
@@ -609,7 +617,7 @@ impl Graph {
                 if step <= 2 {
                     cmd.launch("trial", p, p[0]);
                 }
-                if e.head_pair {
+                if e.head_pair && m.directed() {
                     // Classify against one immutable trial before committing
                     // any dry endpoints. The next pass evaluates every face.
                     for phase in [3, 4] {
@@ -1553,9 +1561,17 @@ impl Plan {
             }
             if e.head_pair {
                 // A second free-row plane is part of the numerical result.
-                let low = e.read(model.levels[0][19] as usize, model.rows)?;
-                for &t in &model.indices[..model.rows] {
-                    output.write_all(&low[t as usize].to_le_bytes())?;
+                let count = graph.assembly.len();
+                let first = if count > 1 {
+                    model.doubles - model.rows * count
+                } else {
+                    model.low_offset()
+                };
+                let low = e.read(first, model.rows * count)?;
+                for step in low.chunks_exact(model.rows) {
+                    for &t in &model.indices[..model.rows] {
+                        output.write_all(&step[t as usize].to_le_bytes())?;
+                    }
                 }
             }
             if let Some(data) = model.schedule.as_ref().filter(|s| s.reaches > 0) {

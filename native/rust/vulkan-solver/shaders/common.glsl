@@ -27,6 +27,15 @@ layout(std430, binding=3) buffer Preconditioned { double z[]; };
 #endif
 layout(std430, binding=4) buffer State { double s[]; };
 layout(std430, binding=5) buffer Control { uint control[]; };
+#if HEAD_PAIR
+#if DIRECTED
+#define LOW_HEAD p.h0
+#else
+#define LOW_HEAD (p.head-5*p.n)
+#define LOW_PREVIOUS (p.head-6*p.n)
+#define LOW_SEED (p.head-7*p.n)
+#endif
+#endif
 #define id int(gl_GlobalInvocationID.x)
 #define lane int(gl_LocalInvocationID.x)
 #define group int(gl_WorkGroupID.x)

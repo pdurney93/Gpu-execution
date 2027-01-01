@@ -344,7 +344,10 @@ class Session(_Worker):
         if not derivatives_only:
             take("heads", steps, n)
             if settings["head_pair"]:
-                take("low", n)
+                if steps == 1:
+                    take("low", n)
+                else:
+                    take("low", steps, n)
             if settings["reaches"]:
                 reaches = settings["reaches"]
                 if settings.get("channel_storage"):
@@ -370,6 +373,20 @@ class Session(_Worker):
         if offset != len(values):
             raise RuntimeError("unexpected trajectory size")
         return result
+
+    def initial_low(self, values):
+        """Bind an accepted previous head remainder in free DIS order."""
+        import numpy as np
+
+        low = np.asarray(values, dtype="<f8")
+        if (not self.settings["head_pair"] or self.settings["directed"]
+                or low.shape != (self.settings["levels"][0],) or not np.isfinite(low).all()):
+            raise ValueError("Invalid initial low field")
+        self._child.stdin.write(b"initial_low\n")
+        self._child.stdin.write(np.ascontiguousarray(low).tobytes())
+        self._child.stdin.flush()
+        self._receive()
+        self.last_input_bytes += low.nbytes
 
     def low_field(self):
         """Low-order terms for a compensated solve, in the same order as field."""

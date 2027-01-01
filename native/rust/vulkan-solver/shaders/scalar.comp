@@ -133,7 +133,7 @@ void main() {
 #elif defined(CHECK_GRADIENT)
     if(i==0 && control[0]!=0u) s[0]=8.0LF;
 #elif defined(TRIAL)
-#if HEAD_PAIR
+#if HEAD_PAIR && DIRECTED
     // The quadratic cap has a double root at zero depth. A dry endpoint
     // is admissible for an unforced, draining plane row only if every
     // possible wet donor is strictly below this bottom. b is dead after
@@ -210,7 +210,7 @@ void main() {
 #if HEAD_PAIR
         // Knuth TwoSum. Preserve the discarded part of the addition
         // until the next subtraction of the large vertical datum.
-        if(p.option==1) z[p.n+i]=d[p.h0+i];
+        if(p.option==1) z[p.n+i]=d[LOW_HEAD+i];
         precise double update=fma(alpha,d[p.delta+i],z[p.n+i]);
         double trial,lo;
         twoSum(z[i],update,trial,lo);
@@ -244,9 +244,9 @@ void main() {
             if(trial==bottom) trial=z[i];
 #endif
         }
-#if HEAD_PAIR
-        d[p.h0+i]=lo;
 #endif
+#if HEAD_PAIR
+        d[LOW_HEAD+i]=lo;
 #endif
         d[p.head+i]=trial;
     }
