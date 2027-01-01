@@ -268,6 +268,25 @@ impl Plan {
         self.ready = false;
         self.transfer_failed = true;
         let fixed = old.fixed;
+        // Compact forward schedules keep the grid immutable. Stage
+        // overwrites source and scale before the first residual, and
+        // current-coefficient lines refresh their four horizontal
+        // weights from the original conductances before factoring.
+        // Keep the principal and any byte-identical bottom/thickness
+        // planes resident. A changed datum is a real geometry update.
+        let compact = schedule.compact_seed.is_some() && !self.engine.head_pair;
+        let mut retained = 0;
+        if compact {
+            retained = n;
+            if schedule.convertible {
+                let end = n + 2 * (n + fixed);
+                if crate::engine::field_bytes(&schedule.forcing[n..end])
+                    == crate::engine::field_bytes(&old.forcing[n..end])
+                {
+                    retained = end;
+                }
+            }
+        }
         let m = &mut self.model;
         for (i, &value) in initial[..n].iter().enumerate() {
             m.input[m.indices[i] as usize] = value;
@@ -278,7 +297,14 @@ impl Plan {
         // SAFETY: all prior submissions have completed. The checked layout
         // uses exactly the same offsets and capacities as the recorded plan.
         unsafe {
-            self.engine.install(m)?;
+            if compact {
+                let bound = m.schedule.as_ref().unwrap();
+                self.engine.write_fields(0, &m.input[..n + 1 + fixed])?;
+                self.engine
+                    .write_fields(bound.upload + retained, &bound.forcing[retained..])?;
+            } else {
+                self.engine.install(m)?;
+            }
             if let Some((source, len)) = export {
                 // The seed slot precedes the head history. The packed
                 // export is in a distinct, otherwise unused trial plane.

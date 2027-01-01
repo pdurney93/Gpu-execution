@@ -505,8 +505,14 @@ class Session(_Worker):
                 command = "replace_exported"
                 payload.pop()
                 self.last_device_seed_bytes = len(seed)
-        self.last_input_bytes = sum(map(len, payload))
         start = perf_counter()
+        if (self.settings.get("period_columns") and self.settings.get("compact_waves")
+                and os.getenv("DW_VK_FRAME", "columns") == "columns"):
+            reduced = _period_columns(payload, self.settings)
+            if reduced is not None:
+                payload = reduced
+                command = "exported_columns" if command == "replace_exported" else "period_columns"
+        self.last_input_bytes = sum(map(len, payload))
         self._child.stdin.write(f"{command} {self.last_input_bytes}\n".encode())
         self._child.stdin.writelines(payload)
         self._child.stdin.flush()
@@ -664,6 +670,52 @@ class Session(_Worker):
         self._child.stdin.write(memoryview(data).cast('B'))
         self._child.stdin.flush()
         return [json.loads(row) for row in self._receive().splitlines()]
+
+
+def _period_columns(parts, settings):
+    """Lossless FP64 templates within a single rebind, including signed zeros."""
+    import numpy as np
+
+    size = sum(map(len, parts))
+    if size > 512 << 20:
+        return None
+    encoded = []
+    count = settings["soils"]
+    start = (settings["soil_start"] + 1) * 80
+    stop = start + 320 * count
+
+    def literal(data):
+        if len(data):
+            encoded.extend((struct.pack("<II", len(data), 0), data))
+
+    for part in parts:
+        if not isinstance(part, memoryview) or len(part) < 4096 or len(part) % 8:
+            literal(part)
+            continue
+        words = np.frombuffer(part, dtype="<u8")
+        if len(part) == 80 * settings["reaches"] and count >= 64 and stop <= len(part):
+            # Rows contain static geometry interleaved with live forcing
+            # and history. Compare in this request, never by array identity.
+            rows = words[start // 8 : stop // 8].reshape(count, 40)
+            columns = np.flatnonzero(np.ptp(rows, axis=0))
+            if len(columns) < 32:
+                mask = 0
+                for column in columns:
+                    mask |= 1 << int(column)
+                literal(part[:start])
+                encoded.extend((struct.pack("<IIQ", count, 40, mask), part[start:start + 320]))
+                if len(columns):
+                    live = np.take(rows, columns, axis=1)
+                    encoded.append(memoryview(live).cast("B"))
+                literal(part[stop:])
+                continue
+        if words[0] == words[-1] and np.all(words == words[0]):
+            encoded.extend((struct.pack("<IIQ", words.size, 1, 0), part[:8]))
+        else:
+            literal(part)
+    if sum(map(len, encoded)) >= size:
+        return None
+    return encoded
 
 
 def _shared_planes(parts, length):

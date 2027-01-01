@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One local client per plan. No sockets and no device handles across the
 //! process boundary. Commands run only at fenced solve boundaries.
+mod columns;
 use gpu_execution_fvm::{Plan, Result};
 use std::io::{self, BufRead, Read, Write};
 
@@ -144,6 +145,10 @@ fn serve(mut plan: Plan) -> Result<()> {
         let result = if let Some(length) = command.strip_prefix("replace ") {
             plan.rebind_reader(&mut input, length.parse()?)
                 .map(|_| Vec::new())
+        } else if let Some(length) = command.strip_prefix("exported_columns ") {
+            columns::rebind(&mut plan, &mut input, length.parse()?, true).map(|_| Vec::new())
+        } else if let Some(length) = command.strip_prefix("period_columns ") {
+            columns::rebind(&mut plan, &mut input, length.parse()?, false).map(|_| Vec::new())
         } else if let Some(length) = command.strip_prefix("replace_exported ") {
             plan.rebind_exported(&mut input, length.parse()?)
                 .map(|_| Vec::new())

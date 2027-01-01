@@ -1148,3 +1148,28 @@ for 100k cells and 304,000,000 bytes for 1M cells. The 1M worker send
 timer fell from 3.21 to 2.53 seconds. Numerical wall time moved from
 13.92 to 13.66 seconds. Both 100k trials measured 1.676 numerical
 seconds. These short observations include CPU thermal events.
+
+## UZF rebind traffic on the GTX 1050
+
+The release worker keeps unchanged grid planes and geometry resident. On
+compact UZF period rebinds, the client sends a template and only varying
+FP64 columns when this reduces the wire payload. Comparison uses raw bits,
+including signed zero. The worker expands into the validated period layout.
+The default requires an advertised worker capability. Set `DW_VK_FRAME=raw`
+to reproduce the uncompressed control. The terminal device wave export is
+eligible only for the matching immutable history of this session.
+
+| Five steps, jrel | Worker input MB | Device upload MB | Loop s | Numerical s | Prepared s |
+|---|---:|---:|---:|---:|---:|
+| 100k raw | 133.30 | 136.81 | 0.469 | 1.591 | 3.699 |
+| 100k columns | 53.30 | 136.81 | 0.481 | 1.375 | 3.097 |
+| 1M raw | 1482.80 | 1632.83 | 2.095 | 14.566 | 28.358 |
+| 1M columns | 882.80 | 1632.83 | 2.072 | 12.102 | 23.651 |
+
+GroundwaterBenchmarks `gwbench.gpu_replay` found zero differences in all
+33 fields on all five steps of both models. Run `gwbench.gpu_campaign`
+with `--groups scale --engines dw-vulkan` under separate roots. Use
+`DW_VK_FRAME=columns` for the compressed trial. Compare the same generated
+inputs. Verification and generation are timed separately. The host package
+reported thermal events in all four trials. These are individual diagnostic
+measurements. Device upload still includes the expanded period data.
